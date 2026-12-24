@@ -76,6 +76,68 @@
         toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
     }
 
+    function showConfirm({ title = 'Konfirmasi', message = '', confirmText = 'Ya, Lanjutkan', cancelText = 'Batal', danger = true } = {}) {
+        return new Promise(resolve => {
+            const old = document.getElementById('confirmModal');
+            if (old) old.remove();
+
+            const backdrop = document.createElement('div');
+            backdrop.id = 'confirmModal';
+            backdrop.setAttribute('aria-labelledby', 'confirmTitle');
+            backdrop.setAttribute('aria-describedby', 'confirmMessage');
+            const previous = document.activeElement;
+            backdrop.className = 'confirm-backdrop';
+            backdrop.setAttribute('role', 'dialog');
+            backdrop.setAttribute('aria-modal', 'true');
+            const iconSvg = danger
+                ? `<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`
+                : `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`;
+            backdrop.innerHTML = `
+                <div class="confirm-sheet">
+                    <div class="confirm-handle"></div>
+                    <div class="confirm-icon ${danger ? '' : 'neutral'}">${iconSvg}</div>
+                    <div id="confirmTitle" class="confirm-title">${esc(title)}</div>
+                    <div id="confirmMessage" class="confirm-msg">${esc(message)}</div>
+                    <div class="confirm-actions">
+                        <button type="button" class="confirm-btn cancel">${esc(cancelText)}</button>
+                        <button type="button" class="confirm-btn ok ${danger ? 'danger' : ''}">${esc(confirmText)}</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(backdrop);
+
+            let settled = false;
+            const close = result => {
+                if (settled) return;
+                settled = true;
+                document.removeEventListener('keydown', onKey);
+                previous?.focus({ preventScroll: true });
+                backdrop.classList.remove('open');
+                setTimeout(() => backdrop.remove(), 220);
+                resolve(result);
+            };
+
+            backdrop.querySelector('.confirm-btn.cancel').addEventListener('click', () => close(false));
+            backdrop.querySelector('.confirm-btn.ok').addEventListener('click', () => close(true));
+            backdrop.addEventListener('click', e => { if (e.target === backdrop) close(false); });
+            const cancel = backdrop.querySelector('.cancel');
+            const ok = backdrop.querySelector('.ok');
+            function onKey(event) {
+                if (event.key === 'Escape') close(false);
+                if (event.key === 'Tab') {
+                    event.preventDefault();
+                    (document.activeElement === cancel ? ok : cancel).focus();
+                }
+            }
+            document.addEventListener('keydown', onKey);
+            requestAnimationFrame(() => {
+                if (settled) return;
+                backdrop.classList.add('open');
+                cancel.focus({ preventScroll: true });
+            });
+        });
+    }
+
     function applyTheme(t) {
         document.documentElement.setAttribute('data-theme', t);
         localStorage.setItem('theme', t);
@@ -393,7 +455,13 @@
     };
     window.deactivateWallet = async function (id, name, bal) {
         if (bal > 0) return toast(`Saldo masih ${fmtRp(bal)}. Pindahkan dulu.`, true);
-        if (!confirm(`Nonaktifkan ${name}?`)) return;
+        const ok = await showConfirm({
+            title: 'Nonaktifkan E-Wallet?',
+            message: `Dompet "${name}" akan dinonaktifkan dari daftar aktif. Riwayat transaksi tetap tersimpan.`,
+            confirmText: 'Nonaktifkan',
+            danger: true
+        });
+        if (!ok) return;
         const w = await DompetkuDB.getById('wallets', id);
         if (!w) return;
         w.is_active = false;
@@ -616,7 +684,13 @@
         }
     };
     window.removeTransaction = async function (id) {
-        if (!confirm('Hapus transaksi ini? Saldo akan dikembalikan.')) return;
+        const ok = await showConfirm({
+            title: 'Hapus Transaksi?',
+            message: 'Transaksi ini akan dihapus permanen dan saldo dompet akan dikembalikan otomatis.',
+            confirmText: 'Hapus',
+            danger: true
+        });
+        if (!ok) return;
         try {
             await DompetkuDB.deleteTransaction(id);
             toast('Transaksi dihapus.');
@@ -911,7 +985,13 @@
         toast('Kategori diperbarui.');
     };
     window.deleteCategory = async function (id, name) {
-        if (!confirm(`Hapus kategori "${name}"? Transaksi lama tetap tersimpan.`)) return;
+        const ok = await showConfirm({
+            title: 'Hapus Kategori?',
+            message: `Kategori "${name}" akan dihapus. Transaksi lama yang memakai kategori ini tetap tersimpan.`,
+            confirmText: 'Hapus',
+            danger: true
+        });
+        if (!ok) return;
         await DompetkuDB.deleteItem('categories', id);
         await refreshData();
         renderCategories();
@@ -1010,10 +1090,16 @@
         URL.revokeObjectURL(a.href);
         toast('Backup berhasil diunduh.');
     };
-    window.importBackup = function (input) {
+    window.importBackup = async function (input) {
         const file = input.files && input.files[0];
         if (!file) return;
-        if (!confirm('Import backup akan menimpa semua data lokal saat ini. Lanjutkan?')) {
+        const ok = await showConfirm({
+            title: 'Import Backup?',
+            message: 'Import file backup akan menimpa seluruh data lokal saat ini dengan isi file backup.',
+            confirmText: 'Import',
+            danger: false
+        });
+        if (!ok) {
             input.value = '';
             return;
         }
@@ -1032,7 +1118,13 @@
         reader.readAsText(file);
     };
     window.resetAllData = async function () {
-        if (!confirm('Yakin hapus SEMUA data lokal? Pastikan sudah export backup dulu.')) return;
+        const ok = await showConfirm({
+            title: 'Reset Semua Data?',
+            message: 'Seluruh transaksi, dompet, dan kategori lokal akan dihapus permanen. Pastikan kamu sudah export backup dulu.',
+            confirmText: 'Reset Data',
+            danger: true
+        });
+        if (!ok) return;
         await DompetkuDB.resetAll();
         await refreshData();
         render();
@@ -1058,4 +1150,64 @@
         render();
     }
     boot();
+})();
+
+(() => {
+    let nextId = 0;
+    let firstInvalid = null;
+    const errors = new WeakMap();
+
+    function message(field) {
+        const v = field.validity;
+        if (v.valueMissing) return field.tagName === 'SELECT' ? 'Pilih salah satu opsi.' : 'Kolom ini wajib diisi.';
+        if (v.typeMismatch && field.type === 'email') return 'Masukkan alamat email yang valid.';
+        if (v.tooShort) return 'Masukkan minimal ' + field.minLength + ' karakter.';
+        if (v.rangeOverflow) return 'Batas maksimum ' + field.max + '.';
+        if (v.rangeUnderflow) return 'Batas minimum ' + field.min + '.';
+        if (v.badInput && field.type === 'number') return 'Masukkan angka yang valid.';
+        return 'Periksa kembali format isian ini.';
+    }
+
+    function clear(field) {
+        const error = errors.get(field);
+        if (!error) return;
+        error.remove();
+        field.removeAttribute('aria-invalid');
+        field.removeAttribute('aria-errormessage');
+        errors.delete(field);
+    }
+
+    // invalid tidak bubbling. Capture juga menjangkau form yang dirender ulang.
+    document.addEventListener('invalid', event => {
+        const field = event.target;
+        event.preventDefault();
+        let error = errors.get(field);
+        if (!error) {
+            error = document.createElement('div');
+            error.className = 'field-warning';
+            error.id = 'field-warning-' + ++nextId;
+            error.setAttribute('role', 'alert');
+            (field.closest('.input-password') || field).after(error);
+            field.setAttribute('aria-invalid', 'true');
+            field.setAttribute('aria-errormessage', error.id);
+            errors.set(field, error);
+        }
+        error.textContent = message(field);
+        if (!firstInvalid) {
+            firstInvalid = field;
+            setTimeout(() => {
+                if (firstInvalid.isConnected && !firstInvalid.validity.valid) firstInvalid.focus();
+                firstInvalid = null;
+            }, 0);
+        }
+    }, true);
+
+    function refresh({ target }) {
+        if (!errors.has(target)) return;
+        if (target.validity.valid) clear(target);
+        else errors.get(target).textContent = message(target);
+    }
+    document.addEventListener('input', refresh);
+    document.addEventListener('change', refresh);
+    document.addEventListener('reset', event => Array.from(event.target.elements).forEach(clear));
 })();
