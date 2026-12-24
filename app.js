@@ -1004,6 +1004,17 @@
                         </div>`).join('')}
             </div>
         `;
+        const period = isYearly ? String(r.year) : r.month;
+        const target = document.createElement('div');
+        appRoot.append(target);
+        DompetkuDB.getAll('settings').then(entries => {
+            if (!target.isConnected || !period) return;
+            const settings = Object.fromEntries(entries.map(entry => [entry.key,entry.value]));
+            reportDetails(target, period, state, settings, (key,value,expected) =>
+                key.startsWith('opening:') ? DompetkuDB.saveOpening(key,value,expected) :
+                value === null ? DompetkuDB.deleteItem('settings',key) : DompetkuDB.setSetting(key,value),
+                window.openDetail);
+        }).catch(() => { target.textContent = 'Rincian gagal dimuat. Buka ulang laporan.'; });
     }
 
     window.setReport = function (key, val) {

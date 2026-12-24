@@ -401,6 +401,28 @@
     }
 
     window.DompetkuDB = {
+        async saveOpening(key, value, expected) {
+            const db = await openDB();
+            const id = Number(key.split(':')[1]);
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(['wallets','transactions','settings'], 'readwrite');
+                tx.oncomplete = () => resolve();
+                tx.onabort = () => reject(tx.error);
+                const store = tx.objectStore('wallets');
+                const wallet = store.get(id);
+                const rows = tx.objectStore('transactions').getAll();
+                rows.onsuccess = () => {
+                    let balance = value;
+                    for (const t of rows.result) {
+                        if (+t.wallet_id === id) balance += t.type === 'income' ? +t.amount : -t.amount;
+                        if (t.type === 'transfer' && +t.to_wallet_id === id) balance += +t.amount;
+                    }
+                    if (!wallet.result?.is_active || balance < 0 || balance !== expected) return tx.abort();
+                    store.put({...wallet.result, balance});
+                    tx.objectStore('settings').put({key, value});
+                };
+            });
+        },
         init: seedIfEmpty,
         getAll,
         getById,
