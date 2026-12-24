@@ -188,9 +188,18 @@
         requestAnimationFrame(() => backdrop.classList.add('open'));
     }
 
+    // Blokir picker native pada awal sentuhan, sebelum Chrome Android membukanya.
+    document.addEventListener('pointerdown', event => {
+        const select = event.target.closest('.form-field select');
+        if (!select || select.disabled || event.button > 0) return;
+        event.preventDefault();
+        openSelectPicker(select);
+    }, true);
+
+    // Click tanpa pointer berasal dari keyboard atau assistive technology.
     document.addEventListener('click', event => {
         const select = event.target.closest('.form-field select');
-        if (!select || select.disabled) return;
+        if (!select || select.disabled || event.detail !== 0) return;
         event.preventDefault();
         openSelectPicker(select);
     });

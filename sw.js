@@ -1,4 +1,4 @@
-const CACHE = 'dompetku-local-v7';
+const CACHE = 'dompetku-local-v8';
 const ASSETS = [
   './',
   './index.html',
