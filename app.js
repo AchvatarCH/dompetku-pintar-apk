@@ -138,6 +138,63 @@
         });
     }
 
+    function openSelectPicker(select) {
+        document.getElementById('selectPicker')?.remove();
+        const backdrop = document.createElement('div');
+        backdrop.id = 'selectPicker';
+        backdrop.className = 'select-picker-backdrop';
+        backdrop.setAttribute('role', 'presentation');
+        const sheet = document.createElement('section');
+        sheet.className = 'select-picker-sheet';
+        sheet.setAttribute('role', 'dialog');
+        sheet.setAttribute('aria-modal', 'true');
+        const label = select.closest('.form-field')?.querySelector('label')?.textContent || 'Pilih opsi';
+        const heading = document.createElement('h2');
+        heading.className = 'select-picker-title';
+        heading.textContent = label;
+        const list = document.createElement('div');
+        list.className = 'select-picker-list';
+        const close = () => backdrop.remove();
+        for (const option of select.options) {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'select-picker-option' + (option.value === select.value ? ' selected' : '');
+            item.setAttribute('aria-selected', option.value === select.value ? 'true' : 'false');
+            const text = document.createElement('span');
+            text.textContent = option.textContent.trim();
+            item.append(text);
+            if (option.value === select.value) {
+                const check = document.createElement('span');
+                check.className = 'select-picker-check';
+                check.textContent = '✓';
+                item.append(check);
+            }
+            item.addEventListener('click', () => {
+                select.value = option.value;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+                close();
+                select.focus({ preventScroll: true });
+            });
+            list.append(item);
+        }
+        sheet.append(heading, list);
+        backdrop.append(sheet);
+        backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
+        document.addEventListener('keydown', function onKey(e) {
+            if (!document.getElementById('selectPicker')) { document.removeEventListener('keydown', onKey); return; }
+            if (e.key === 'Escape') { close(); select.focus({ preventScroll: true }); document.removeEventListener('keydown', onKey); }
+        });
+        document.body.append(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add('open'));
+    }
+
+    document.addEventListener('click', event => {
+        const select = event.target.closest('.form-field select');
+        if (!select || select.disabled) return;
+        event.preventDefault();
+        openSelectPicker(select);
+    });
+
     function applyTheme(t) {
         document.documentElement.setAttribute('data-theme', t);
         localStorage.setItem('theme', t);
@@ -174,6 +231,11 @@
     }
     function getActiveWallets() {
         return state.wallets.filter(w => w.is_active);
+    }
+
+    // Dompet Non-Tunai default hanya menjadi parent agregat, bukan tujuan transaksi.
+    function getSelectableWallets() {
+        return getActiveWallets().filter(w => !(w.type === 'non_cash' && w.is_default));
     }
     function getNonCashTotal() {
         return getActiveWallets().filter(w => w.type === 'non_cash').reduce((s, w) => s + Number(w.balance), 0);
@@ -473,7 +535,7 @@
 
     function renderTransaction() {
         setTopbar('Tambah Transaksi', 'dashboard');
-        const activeW = getActiveWallets();
+        const activeW = getSelectableWallets();
         const cats = state.categories.filter(c => c.type === 'both' || c.type === state.trxType);
         const t = state.trxType;
 
