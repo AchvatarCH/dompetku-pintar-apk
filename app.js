@@ -252,7 +252,7 @@
         const tb = document.getElementById('topbar');
         tb.innerHTML = `
             ${backTarget
-                ? `<button class="icon-btn" onclick="navigate('${backTarget}')" aria-label="Kembali">${ICONS.back}</button>`
+                ? `<button class="icon-btn" onclick="goBack('${backTarget}')" aria-label="Kembali">${ICONS.back}</button>`
                 : `<span class="offline-pill">Lokal</span>`}
             <span class="topbar-brand">${esc(title)}</span>
             <button class="icon-btn" onclick="toggleTheme()" aria-label="Toggle tema">${ICONS.sun}${ICONS.moon}</button>
@@ -268,16 +268,45 @@
         });
     }
 
-    window.navigate = async function (view) {
+    function saveNavigationState(replace = false) {
+        const entry = { dompetkuView: state.view, trxDetailId: state.trxDetailId, trxType: state.trxType };
+        if (replace) window.history.replaceState(entry, '');
+        else window.history.pushState(entry, '');
+    }
+
+    async function showView(view, restore = {}) {
         if (window.DompetkuNumpad) DompetkuNumpad.close();
         state.view = view;
+        state.trxDetailId = restore.trxDetailId !== undefined ? restore.trxDetailId : state.trxDetailId;
+        state.trxType = restore.trxType || state.trxType;
         state.showEditTrx = false;
         state.editingCatId = null;
         if (view !== 'transaction') state.receiptTemp = null;
         await refreshData();
         render();
         window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+
+    window.navigate = async function (view, replace = false) {
+        state.view = view;
+        saveNavigationState(replace);
+        await showView(view);
     };
+
+    window.goBack = function (fallback = 'dashboard') {
+        if (window.history.state?.dompetkuView) window.history.back();
+        else window.navigate(fallback, true);
+    };
+
+    window.addEventListener('popstate', async event => {
+        const entry = event.state;
+        if (entry?.dompetkuView) await showView(entry.dompetkuView, entry);
+        else {
+            state.trxDetailId = null;
+            await showView('dashboard');
+            saveNavigationState(true);
+        }
+    });
 
     window.openTransaction = async function (type = 'expense') {
         state.trxType = type;
@@ -650,7 +679,7 @@
             state.receiptTemp = null;
             DompetkuNumpad.close();
             toast('Transaksi berhasil disimpan.');
-            await navigate('dashboard');
+            await navigate('dashboard', true);
         } catch (err) {
             toast(err.message || 'Gagal menyimpan.', true);
         }
@@ -756,7 +785,7 @@
         try {
             await DompetkuDB.deleteTransaction(id);
             toast('Transaksi dihapus.');
-            await navigate('history');
+            await navigate('history', true);
         } catch (err) {
             toast(err.message || 'Gagal menghapus.', true);
         }
@@ -1209,6 +1238,7 @@
         applyTheme(localStorage.getItem('theme') || 'light');
         await DompetkuDB.init();
         await refreshData();
+        if (!window.history.state?.dompetkuView) window.history.replaceState({ dompetkuView: state.view, trxDetailId: state.trxDetailId, trxType: state.trxType }, '');
         render();
     }
     boot();
