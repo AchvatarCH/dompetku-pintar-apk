@@ -1,0 +1,1061 @@
+// Dompetku Pintar — Full-Local Offline PWA (IndexedDB)
+(function () {
+    const state = {
+        view: 'dashboard',
+        trxType: 'expense',
+        trxDetailId: null,
+        hideBalance: false,
+        displayName: 'Kamu',
+        wallets: [],
+        categories: [],
+        transactions: [],
+        history: { range: 'all', month: curMonth(), type: '', wallet: 0 },
+        report: { period: 'monthly', month: curMonth(), year: new Date().getFullYear() },
+        receiptTemp: null,
+        editingCatId: null,
+        showAddWallet: false,
+        showEditTrx: false
+    };
+
+    const ICONS = {
+        sun: `<svg class="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`,
+        moon: `<svg class="icon-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+        back: `<svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>`,
+        cash: `<svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M22 10H2"/></svg>`,
+        card: `<svg viewBox="0 0 24 24"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>`,
+        up: `<svg viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`,
+        down: `<svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>`,
+        transfer: `<svg viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`,
+        eye: `<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
+        eyeOff: `<svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`
+    };
+
+    const MONTH_NAMES = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+    const MONTH_FULL = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+    const TYPE_LABELS = { income: 'Pemasukan', expense: 'Pengeluaran', both: 'Keduanya' };
+
+    function esc(s) {
+        return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+    function today() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    function curMonth() {
+        return today().slice(0, 7);
+    }
+    function fmtRp(n) {
+        return 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
+    }
+    function fmtShort(n) {
+        n = Number(n) || 0;
+        if (n >= 1000000) return 'Rp ' + (n / 1000000).toFixed(1) + 'jt';
+        if (n >= 1000) return 'Rp ' + Math.round(n / 1000) + 'rb';
+        return 'Rp ' + Math.round(n);
+    }
+    function fmtDate(iso) {
+        if (!iso) return '';
+        const [y, m, d] = iso.split('-');
+        return `${parseInt(d, 10)} ${MONTH_NAMES[parseInt(m, 10) - 1]} ${y}`;
+    }
+    function fmtDateShort(iso) {
+        if (!iso) return '';
+        const [, m, d] = iso.split('-');
+        return `${parseInt(d, 10)} ${MONTH_NAMES[parseInt(m, 10) - 1]}`;
+    }
+    function parseAmount(str) {
+        return Number(String(str || '').replace(/\D/g, '')) || 0;
+    }
+
+    let toastTimer = null;
+    function toast(msg, isError = false) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.className = 'toast show' + (isError ? ' error' : '');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function applyTheme(t) {
+        document.documentElement.setAttribute('data-theme', t);
+        localStorage.setItem('theme', t);
+    }
+    window.toggleTheme = function () {
+        const cur = document.documentElement.getAttribute('data-theme');
+        applyTheme(cur === 'dark' ? 'light' : 'dark');
+    };
+
+    async function refreshData() {
+        const [wallets, categories, transactions, hideBalance, displayName] = await Promise.all([
+            DompetkuDB.getAll('wallets'),
+            DompetkuDB.getAll('categories'),
+            DompetkuDB.getAll('transactions'),
+            DompetkuDB.getSetting('hide_balance', false),
+            DompetkuDB.getSetting('display_name', 'Kamu')
+        ]);
+        state.wallets = wallets.sort((a, b) => (b.is_active - a.is_active) || a.type.localeCompare(b.type) || a.id - b.id);
+        state.categories = categories.sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
+        state.transactions = transactions.sort((a, b) => b.transaction_date.localeCompare(a.transaction_date) || (b.created_at || '').localeCompare(a.created_at || ''));
+        state.hideBalance = Boolean(hideBalance);
+        state.displayName = displayName || 'Kamu';
+    }
+
+    function getWalletMap() {
+        const m = {};
+        state.wallets.forEach(w => { m[w.id] = w; });
+        return m;
+    }
+    function getCatMap() {
+        const m = {};
+        state.categories.forEach(c => { m[c.id] = c; });
+        return m;
+    }
+    function getActiveWallets() {
+        return state.wallets.filter(w => w.is_active);
+    }
+    function getNonCashTotal() {
+        return getActiveWallets().filter(w => w.type === 'non_cash').reduce((s, w) => s + Number(w.balance), 0);
+    }
+    function getDefaultNonCashId() {
+        const w = state.wallets.find(x => x.type === 'non_cash' && x.is_default);
+        return w ? w.id : null;
+    }
+    function getTotalSaldo() {
+        return getActiveWallets().reduce((s, w) => s + Number(w.balance), 0);
+    }
+
+    function setTopbar(title, backTarget = null) {
+        const tb = document.getElementById('topbar');
+        tb.innerHTML = `
+            ${backTarget
+                ? `<button class="icon-btn" onclick="navigate('${backTarget}')" aria-label="Kembali">${ICONS.back}</button>`
+                : `<span class="offline-pill">Lokal</span>`}
+            <span class="topbar-brand">${esc(title)}</span>
+            <button class="icon-btn" onclick="toggleTheme()" aria-label="Toggle tema">${ICONS.sun}${ICONS.moon}</button>
+        `;
+    }
+
+    function updateNav(view) {
+        const nav = document.getElementById('bottomNav');
+        const hideNav = ['transaction', 'detail', 'wallet', 'categories'].includes(view);
+        nav.style.display = hideNav ? 'none' : 'flex';
+        nav.querySelectorAll('.nav-item').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.view === view);
+        });
+    }
+
+    window.navigate = async function (view) {
+        if (window.DompetkuNumpad) DompetkuNumpad.close();
+        state.view = view;
+        state.showEditTrx = false;
+        state.editingCatId = null;
+        if (view !== 'transaction') state.receiptTemp = null;
+        await refreshData();
+        render();
+        window.scrollTo({ top: 0, behavior: 'instant' });
+    };
+
+    window.openTransaction = async function (type = 'expense') {
+        state.trxType = type;
+        state.receiptTemp = null;
+        await navigate('transaction');
+    };
+
+    window.openDetail = async function (id) {
+        state.trxDetailId = Number(id);
+        state.showEditTrx = false;
+        await navigate('detail');
+    };
+
+    window.toggleHideBalance = async function () {
+        state.hideBalance = !state.hideBalance;
+        await DompetkuDB.setSetting('hide_balance', state.hideBalance);
+        render();
+    };
+
+    function renderTrxItem(t, wMap, cMap) {
+        const isTransfer = t.type === 'transfer';
+        const wFrom = wMap[t.wallet_id];
+        const wTo = wMap[t.to_wallet_id];
+        const cat = cMap[t.category_id];
+        const label = isTransfer
+            ? `${wFrom ? wFrom.name : '?'} → ${wTo ? wTo.name : '?'}`
+            : (t.note || (cat ? cat.name : t.type));
+        const meta = isTransfer
+            ? fmtDateShort(t.transaction_date)
+            : `${wFrom ? wFrom.name : ''}${cat ? ' · ' + cat.name : ''} · ${fmtDateShort(t.transaction_date)}`;
+        const prefix = t.type === 'income' ? '+' : (isTransfer ? '' : '-');
+        const icon = t.type === 'income' ? ICONS.up : (t.type === 'expense' ? ICONS.down : ICONS.transfer);
+        return `
+            <button type="button" class="trx-item" onclick="openDetail(${t.id})">
+                <div class="trx-icon ${esc(t.type)}">${icon}</div>
+                <div class="trx-info">
+                    <div class="trx-name">${esc(label)}</div>
+                    <div class="trx-meta">${esc(meta)}</div>
+                </div>
+                <div class="trx-amount ${esc(t.type)}">${prefix}${fmtShort(t.amount)}</div>
+            </button>`;
+    }
+
+    function renderDashboard() {
+        setTopbar('Dompetku Pintar');
+        const wMap = getWalletMap();
+        const cMap = getCatMap();
+        const month = curMonth();
+        let mIncome = 0, mExpense = 0;
+        for (const t of state.transactions) {
+            if ((t.transaction_date || '').startsWith(month)) {
+                if (t.type === 'income') mIncome += Number(t.amount);
+                else if (t.type === 'expense') mExpense += Number(t.amount);
+            }
+        }
+        const total = getTotalSaldo();
+        const nonCashTotal = getNonCashTotal();
+        const defNonCashId = getDefaultNonCashId();
+        const active = getActiveWallets();
+        const cashW = active.filter(w => w.type === 'cash');
+        const defNonCashW = active.find(w => w.id === defNonCashId) || active.find(w => w.type === 'non_cash');
+        const extraEwallets = active.filter(w => w.type === 'non_cash' && (!defNonCashW || w.id !== defNonCashW.id));
+        const recent = state.transactions.slice(0, 5);
+        const mask = v => state.hideBalance ? '••••••••' : v;
+
+        document.getElementById('app').innerHTML = `
+            <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:2px;font-weight:500;">${fmtDate(today())}</p>
+            <h2 style="font-size:18px;font-weight:700;letter-spacing:-0.3px;margin-bottom:16px;">Halo, ${esc(state.displayName)}</h2>
+
+            <div class="hero-card">
+                <div class="hero-top">
+                    <span class="hero-label">Total Saldo</span>
+                    <button class="hero-eye" onclick="toggleHideBalance()" aria-label="Sembunyikan saldo">
+                        ${state.hideBalance ? ICONS.eyeOff : ICONS.eye}
+                    </button>
+                </div>
+                <div class="hero-amount">${mask(fmtRp(total))}</div>
+                <div class="hero-row">
+                    <div class="hero-stat">
+                        <div class="hero-stat-label">Masuk</div>
+                        <div class="hero-stat-value income">${mask(fmtShort(mIncome))}</div>
+                    </div>
+                    <div class="hero-stat">
+                        <div class="hero-stat-label">Keluar</div>
+                        <div class="hero-stat-value expense">${mask(fmtShort(mExpense))}</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="section-header">
+                <span class="section-title">Dompet</span>
+                <button class="section-action" onclick="navigate('wallet')">Kelola</button>
+            </div>
+            <div class="wallet-scroll">
+                ${cashW.map(w => `
+                    <button class="wallet-card" onclick="navigate('wallet')">
+                        <div class="wallet-icon">${ICONS.cash}</div>
+                        <div class="wallet-name">${esc(w.name)}</div>
+                        <div class="wallet-balance">${mask(fmtRp(w.balance))}</div>
+                    </button>`).join('')}
+                ${defNonCashW ? `
+                    <button class="wallet-card" onclick="navigate('wallet')">
+                        <div class="wallet-icon">${ICONS.card}</div>
+                        <div class="wallet-name">Non-Tunai</div>
+                        <div class="wallet-balance">${mask(fmtRp(nonCashTotal))}</div>
+                    </button>` : ''}
+            </div>
+
+            ${extraEwallets.length ? `
+                <div class="section-header">
+                    <span class="section-title">E-Wallet</span>
+                    <button class="section-action" onclick="navigate('wallet')">Kelola</button>
+                </div>
+                <div class="ewallet-grid">
+                    ${extraEwallets.map(ew => `
+                        <button class="ew-mini" onclick="navigate('wallet')" style="text-align:left;cursor:pointer;">
+                            <div class="ew-mini-avatar">${esc((ew.name || '?')[0].toUpperCase())}</div>
+                            <div style="min-width:0;">
+                                <div style="font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(ew.name)}</div>
+                                <div style="font-size:11px;color:var(--text-muted);">${mask(fmtShort(ew.balance))}</div>
+                            </div>
+                        </button>`).join('')}
+                </div>` : ''}
+
+            <div class="section-header"><span class="section-title">Aksi Cepat</span></div>
+            <div class="quick-actions">
+                <button class="qa-btn" onclick="openTransaction('income')"><div class="qa-icon">${ICONS.up}</div><span class="qa-label">Pemasukan</span></button>
+                <button class="qa-btn" onclick="openTransaction('expense')"><div class="qa-icon">${ICONS.down}</div><span class="qa-label">Pengeluaran</span></button>
+                <button class="qa-btn" onclick="openTransaction('transfer')"><div class="qa-icon">${ICONS.transfer}</div><span class="qa-label">Transfer</span></button>
+            </div>
+
+            <div class="section-header">
+                <span class="section-title">Transaksi Terbaru</span>
+                <button class="section-action" onclick="navigate('history')">Semua</button>
+            </div>
+            <div class="trx-list">
+                ${recent.length ? recent.map(t => renderTrxItem(t, wMap, cMap)).join('') : '<div class="empty-state">Belum ada transaksi. Tekan + untuk mulai mencatat.</div>'}
+            </div>
+        `;
+    }
+
+    function renderWallet() {
+        setTopbar('Dompet', 'dashboard');
+        const total = getTotalSaldo();
+        const nonCashTotal = getNonCashTotal();
+        const defNonCashId = getDefaultNonCashId();
+        const cashW = state.wallets.filter(w => w.type === 'cash');
+        const defNonCash = state.wallets.find(w => w.id === defNonCashId);
+        const subEwallets = state.wallets.filter(w => w.type === 'non_cash' && (!defNonCash || w.id !== defNonCash.id));
+        const activeSubCount = subEwallets.filter(w => w.is_active).length;
+
+        document.getElementById('app').innerHTML = `
+            <div class="hero-card" style="padding:20px 18px;">
+                <div class="hero-label">Total Saldo</div>
+                <div class="hero-amount" style="margin-bottom:0;">${fmtRp(total)}</div>
+            </div>
+
+            ${cashW.map(w => `
+                <div class="card-flush">
+                    <div style="padding:16px;display:flex;align-items:center;gap:14px;">
+                        <div class="wallet-icon" style="margin:0;width:40px;height:40px;">${ICONS.cash}</div>
+                        <div style="flex:1;">
+                            <div style="font-size:15px;font-weight:700;">${esc(w.name)}</div>
+                            <div style="font-size:12px;color:var(--text-muted);">Tunai</div>
+                        </div>
+                        <div style="font-size:16px;font-weight:700;">${fmtRp(w.balance)}</div>
+                    </div>
+                </div>`).join('')}
+
+            <div class="card-flush">
+                <div style="padding:16px;display:flex;align-items:center;gap:14px;">
+                    <div class="wallet-icon" style="margin:0;width:40px;height:40px;">${ICONS.card}</div>
+                    <div style="flex:1;">
+                        <div style="font-size:15px;font-weight:700;">Non-Tunai</div>
+                        <div style="font-size:12px;color:var(--text-muted);">Total semua saldo non-tunai${activeSubCount ? ` · ${activeSubCount} e-wallet` : ''}</div>
+                    </div>
+                    <div style="font-size:16px;font-weight:700;">${fmtRp(nonCashTotal)}</div>
+                </div>
+                <div class="sub-wrap">
+                    <div class="card-title" style="margin-bottom:8px;">E-Wallet & Rekening</div>
+                    ${defNonCash && Number(defNonCash.balance) > 0 ? `
+                        <div class="sub-item">
+                            <div class="sub-avatar" style="background:var(--surface-3);color:var(--text-secondary);">N</div>
+                            <div style="flex:1;">
+                                <div style="font-size:14px;font-weight:700;">${esc(defNonCash.name)}</div>
+                                <div style="font-size:11.5px;color:var(--text-muted);">Dompet non-tunai umum</div>
+                            </div>
+                            <div style="font-size:14px;font-weight:700;">${fmtRp(defNonCash.balance)}</div>
+                        </div>` : ''}
+                    ${subEwallets.length === 0 && (!defNonCash || Number(defNonCash.balance) === 0)
+                        ? `<p style="font-size:13px;color:var(--text-muted);text-align:center;padding:8px 0 12px;">Belum ada e-wallet. Tambahkan GoPay, DANA, ShopeePay, atau rekening bank.</p>`
+                        : subEwallets.map(ew => `
+                            <div class="sub-item ${ew.is_active ? '' : 'inactive'}">
+                                <div class="sub-avatar">${esc((ew.name || '?')[0].toUpperCase())}</div>
+                                <div style="flex:1;min-width:0;">
+                                    <div style="font-size:14px;font-weight:700;">${esc(ew.name)} ${!ew.is_active ? '<span class="badge both">Nonaktif</span>' : ''}</div>
+                                    <div style="font-size:11.5px;color:var(--text-muted);">E-Wallet</div>
+                                </div>
+                                <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                                    <div style="font-size:14px;font-weight:700;">${fmtRp(ew.balance)}</div>
+                                    ${ew.is_active ? `<button class="btn-xs del" onclick="deactivateWallet(${ew.id}, '${esc(ew.name)}', ${Number(ew.balance)})">Nonaktifkan</button>` : ''}
+                                </div>
+                            </div>`).join('')}
+
+                    <button class="btn-outline" style="border-style:dashed;margin-top:4px;" onclick="toggleAddWalletForm()">+ Tambah E-Wallet</button>
+                    ${state.showAddWallet ? `
+                        <form class="card" style="margin:10px 0 0;padding:14px;" onsubmit="submitAddWallet(event)">
+                            <div class="form-row">
+                                <div class="form-field"><label>Nama</label><input type="text" id="newWName" placeholder="GoPay, BCA, DANA..." maxlength="100" required></div>
+                                <div class="form-field"><label>Saldo Awal</label><input type="text" id="newWBal" placeholder="0" readonly inputmode="none"></div>
+                            </div>
+                            <button type="submit" class="btn-primary">Simpan E-Wallet</button>
+                        </form>` : ''}
+                </div>
+            </div>
+        `;
+        if (state.showAddWallet) DompetkuNumpad.bind('#newWBal');
+    }
+
+    window.toggleAddWalletForm = function () {
+        state.showAddWallet = !state.showAddWallet;
+        renderWallet();
+    };
+    window.submitAddWallet = async function (e) {
+        e.preventDefault();
+        const name = document.getElementById('newWName').value.trim().slice(0, 100);
+        const balance = parseAmount(document.getElementById('newWBal').value);
+        if (!name) return toast('Nama e-wallet wajib diisi.', true);
+        await DompetkuDB.addItem('wallets', {
+            name, type: 'non_cash', balance, is_default: false, is_active: true, created_at: new Date().toISOString()
+        });
+        state.showAddWallet = false;
+        DompetkuNumpad.close();
+        await refreshData();
+        renderWallet();
+        toast(`"${name}" ditambahkan.`);
+    };
+    window.deactivateWallet = async function (id, name, bal) {
+        if (bal > 0) return toast(`Saldo masih ${fmtRp(bal)}. Pindahkan dulu.`, true);
+        if (!confirm(`Nonaktifkan ${name}?`)) return;
+        const w = await DompetkuDB.getById('wallets', id);
+        if (!w) return;
+        w.is_active = false;
+        await DompetkuDB.putItem('wallets', w);
+        await refreshData();
+        renderWallet();
+        toast('E-wallet dinonaktifkan.');
+    };
+
+    function renderTransaction() {
+        setTopbar('Tambah Transaksi', 'dashboard');
+        const activeW = getActiveWallets();
+        const cats = state.categories.filter(c => c.type === 'both' || c.type === state.trxType);
+        const t = state.trxType;
+
+        document.getElementById('app').innerHTML = `
+            <div class="seg-tabs cols-3">
+                <button class="seg-tab ${t === 'income' ? 'active income' : ''}" onclick="setTrxType('income')">Pemasukan</button>
+                <button class="seg-tab ${t === 'expense' ? 'active expense' : ''}" onclick="setTrxType('expense')">Pengeluaran</button>
+                <button class="seg-tab ${t === 'transfer' ? 'active transfer' : ''}" onclick="setTrxType('transfer')">Transfer</button>
+            </div>
+
+            <form onsubmit="submitTransaction(event)">
+                <div class="amount-input-wrap">
+                    <span class="currency-label">Rp</span>
+                    <input type="text" id="trxAmount" class="amount-input" placeholder="0" readonly inputmode="none" required>
+                </div>
+
+                <div class="quick-nominals">
+                    ${[10000, 50000, 100000, 200000, 300000, 500000].map(v => `
+                        <button type="button" class="qn-btn" onclick="DompetkuNumpad.setAmount('#trxAmount', ${v})"><span>Rp</span>${(v).toLocaleString('id-ID')}</button>
+                    `).join('')}
+                </div>
+
+                <div class="form-field">
+                    <label>Dompet ${t === 'transfer' ? 'Asal' : ''}</label>
+                    <select id="trxWallet" required>
+                        <option value="">Pilih dompet</option>
+                        ${activeW.map(w => `<option value="${w.id}">${esc(w.name)} — ${fmtRp(w.balance)}</option>`).join('')}
+                    </select>
+                </div>
+
+                ${t === 'transfer' ? `
+                    <div class="form-field">
+                        <label>Dompet Tujuan</label>
+                        <select id="trxToWallet" required>
+                            <option value="">Pilih dompet tujuan</option>
+                            ${activeW.map(w => `<option value="${w.id}">${esc(w.name)} — ${fmtRp(w.balance)}</option>`).join('')}
+                        </select>
+                    </div>` : `
+                    <div class="form-field">
+                        <label>Kategori</label>
+                        <select id="trxCategory">
+                            <option value="">Tanpa kategori</option>
+                            ${cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+                        </select>
+                    </div>`}
+
+                <div class="form-field">
+                    <label>Tanggal</label>
+                    <input type="date" id="trxDate" value="${today()}" max="${today()}" required>
+                </div>
+                <div class="form-field">
+                    <label>Catatan (opsional)</label>
+                    <input type="text" id="trxNote" placeholder="Tambah catatan..." maxlength="255">
+                </div>
+
+                ${t !== 'transfer' ? `
+                    <div class="form-field">
+                        <label>Foto Struk (opsional, tersimpan lokal)</label>
+                        <label class="upload-area">
+                            <span id="receiptLabel">${state.receiptTemp ? 'Struk siap disimpan ✓' : 'Pilih foto struk (otomatis dikompres)'}</span>
+                            <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="handleReceiptUpload(this)">
+                        </label>
+                    </div>` : ''}
+
+                <button type="submit" class="btn-primary ${t}">Simpan Transaksi</button>
+            </form>
+        `;
+        DompetkuNumpad.bind('#trxAmount');
+    }
+
+    window.setTrxType = function (type) {
+        state.trxType = type;
+        renderTransaction();
+    };
+    window.handleReceiptUpload = function (input) {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = ev => {
+            const img = new Image();
+            img.onload = () => {
+                const maxW = 900;
+                const scale = img.width > maxW ? maxW / img.width : 1;
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.round(img.width * scale);
+                canvas.height = Math.round(img.height * scale);
+                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                state.receiptTemp = canvas.toDataURL('image/webp', 0.72);
+                const lbl = document.getElementById('receiptLabel');
+                if (lbl) lbl.textContent = `${file.name} ✓`;
+            };
+            img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+    };
+    window.submitTransaction = async function (e) {
+        e.preventDefault();
+        const amount = parseAmount(document.getElementById('trxAmount').value);
+        const wallet_id = document.getElementById('trxWallet').value;
+        const to_wallet_id = document.getElementById('trxToWallet')?.value || null;
+        const category_id = document.getElementById('trxCategory')?.value || null;
+        const transaction_date = document.getElementById('trxDate').value || today();
+        const note = document.getElementById('trxNote').value.trim();
+
+        if (amount <= 0) return toast('Nominal harus lebih dari 0.', true);
+        if (!wallet_id) return toast('Pilih dompet terlebih dahulu.', true);
+        try {
+            await DompetkuDB.addTransaction({
+                type: state.trxType, wallet_id, to_wallet_id, category_id,
+                amount, note, transaction_date, receipt_data: state.receiptTemp
+            });
+            state.receiptTemp = null;
+            DompetkuNumpad.close();
+            toast('Transaksi berhasil disimpan.');
+            await navigate('dashboard');
+        } catch (err) {
+            toast(err.message || 'Gagal menyimpan.', true);
+        }
+    };
+
+    function renderDetail() {
+        setTopbar('Detail Transaksi', 'history');
+        const t = state.transactions.find(x => x.id === state.trxDetailId);
+        if (!t) return navigate('history');
+        const wMap = getWalletMap();
+        const cMap = getCatMap();
+        const isTransfer = t.type === 'transfer';
+        const activeW = getActiveWallets();
+        const cats = state.categories.filter(c => c.type === 'both' || c.type === t.type);
+
+        document.getElementById('app').innerHTML = `
+            <div class="card" style="text-align:center;padding:22px 18px;">
+                <div class="trx-icon ${esc(t.type)}" style="width:52px;height:52px;margin:0 auto 12px;border-radius:14px;">
+                    ${t.type === 'income' ? ICONS.up : (t.type === 'expense' ? ICONS.down : ICONS.transfer)}
+                </div>
+                <div style="font-size:30px;font-weight:700;letter-spacing:-1px;" class="trx-amount ${esc(t.type)}">
+                    ${t.type === 'income' ? '+' : (isTransfer ? '' : '-')}${fmtRp(t.amount)}
+                </div>
+                <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">${fmtDate(t.transaction_date)}</div>
+
+                <div style="margin-top:16px;text-align:left;">
+                    <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border);font-size:13.5px;">
+                        <span style="color:var(--text-muted);">Tipe</span>
+                        <strong>${t.type === 'income' ? 'Pemasukan' : (t.type === 'expense' ? 'Pengeluaran' : 'Transfer')}</strong>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border);font-size:13.5px;">
+                        <span style="color:var(--text-muted);">${isTransfer ? 'Dari' : 'Dompet'}</span>
+                        <strong>${esc(wMap[t.wallet_id]?.name || '-')}</strong>
+                    </div>
+                    ${isTransfer ? `
+                        <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border);font-size:13.5px;">
+                            <span style="color:var(--text-muted);">Ke</span>
+                            <strong>${esc(wMap[t.to_wallet_id]?.name || '-')}</strong>
+                        </div>` : `
+                        <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border);font-size:13.5px;">
+                            <span style="color:var(--text-muted);">Kategori</span>
+                            <strong>${esc(cMap[t.category_id]?.name || 'Tanpa Kategori')}</strong>
+                        </div>`}
+                    ${t.note ? `
+                        <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border);font-size:13.5px;">
+                            <span style="color:var(--text-muted);">Catatan</span>
+                            <strong>${esc(t.note)}</strong>
+                        </div>` : ''}
+                    ${t.receipt_data ? `<img src="${t.receipt_data}" alt="Struk" class="receipt-img">` : ''}
+                </div>
+            </div>
+
+            <div class="form-row" style="margin-bottom:14px;">
+                <button class="btn-outline" onclick="toggleEditTrx()">Edit</button>
+                <button class="btn-danger" onclick="removeTransaction(${t.id})">Hapus</button>
+            </div>
+
+            ${state.showEditTrx ? `
+                <form class="card" onsubmit="saveEditTrx(event, ${t.id})">
+                    <div class="form-field"><label>Nominal</label><input type="text" id="editAmount" value="${Math.round(t.amount).toLocaleString('id-ID')}" readonly inputmode="none" required></div>
+                    ${!isTransfer ? `
+                        <div class="form-field"><label>Dompet</label><select id="editWallet">${activeW.map(w => `<option value="${w.id}" ${w.id === t.wallet_id ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select></div>
+                        <div class="form-field"><label>Kategori</label><select id="editCat"><option value="">Tanpa kategori</option>${cats.map(c => `<option value="${c.id}" ${c.id === t.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
+                    <div class="form-field"><label>Tanggal</label><input type="date" id="editDate" value="${esc(t.transaction_date)}" max="${today()}" required></div>
+                    <div class="form-field"><label>Catatan</label><input type="text" id="editNote" value="${esc(t.note || '')}" maxlength="255"></div>
+                    <button type="submit" class="btn-primary">Simpan Perubahan</button>
+                </form>` : ''}
+        `;
+        if (state.showEditTrx) DompetkuNumpad.bind('#editAmount');
+    }
+
+    window.toggleEditTrx = function () {
+        state.showEditTrx = !state.showEditTrx;
+        renderDetail();
+    };
+    window.saveEditTrx = async function (e, id) {
+        e.preventDefault();
+        try {
+            await DompetkuDB.updateTransaction(id, {
+                amount: parseAmount(document.getElementById('editAmount').value),
+                wallet_id: document.getElementById('editWallet')?.value,
+                category_id: document.getElementById('editCat')?.value || null,
+                transaction_date: document.getElementById('editDate').value,
+                note: document.getElementById('editNote').value.trim()
+            });
+            state.showEditTrx = false;
+            DompetkuNumpad.close();
+            await refreshData();
+            renderDetail();
+            toast('Perubahan disimpan.');
+        } catch (err) {
+            toast(err.message || 'Gagal menyimpan.', true);
+        }
+    };
+    window.removeTransaction = async function (id) {
+        if (!confirm('Hapus transaksi ini? Saldo akan dikembalikan.')) return;
+        try {
+            await DompetkuDB.deleteTransaction(id);
+            toast('Transaksi dihapus.');
+            await navigate('history');
+        } catch (err) {
+            toast(err.message || 'Gagal menghapus.', true);
+        }
+    };
+
+    function renderHistory() {
+        setTopbar('Riwayat');
+        const h = state.history;
+        const wMap = getWalletMap();
+        const cMap = getCatMap();
+
+        let start = null, end = null;
+        const now = new Date();
+        const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        if (h.range === '7d') { const d = new Date(now); d.setDate(d.getDate() - 6); start = iso(d); }
+        else if (h.range === '30d') { const d = new Date(now); d.setDate(d.getDate() - 29); start = iso(d); }
+        else if (h.range === '1y') { const d = new Date(now); d.setFullYear(d.getFullYear() - 1); start = iso(d); }
+        else if (h.range === 'month') {
+            start = h.month + '-01';
+            const [y, m] = h.month.split('-').map(Number);
+            const e = new Date(y, m, 0);
+            end = iso(e);
+        }
+
+        const filtered = state.transactions.filter(t => {
+            if (start && t.transaction_date < start) return false;
+            if (end && t.transaction_date > end) return false;
+            if (h.type && t.type !== h.type) return false;
+            if (h.wallet && t.wallet_id !== h.wallet && t.to_wallet_id !== h.wallet) return false;
+            return true;
+        });
+
+        let sumIn = 0, sumOut = 0;
+        filtered.forEach(t => {
+            if (t.type === 'income') sumIn += Number(t.amount);
+            else if (t.type === 'expense') sumOut += Number(t.amount);
+        });
+
+        const grouped = {};
+        filtered.forEach(t => { (grouped[t.transaction_date] = grouped[t.transaction_date] || []).push(t); });
+
+        document.getElementById('app').innerHTML = `
+            <div class="card-title" style="margin-bottom:5px;">Periode</div>
+            <div class="filter-row">
+                ${[['all','Semua'],['7d','7 Hari'],['30d','30 Hari'],['1y','1 Tahun'],['month','Pilih Bulan']].map(([k,lbl]) =>
+                    `<button class="filter-chip ${h.range === k ? 'active' : ''}" onclick="setHistoryFilter('range','${k}')">${lbl}</button>`
+                ).join('')}
+            </div>
+            ${h.range === 'month' ? `<div class="form-field"><input type="month" value="${esc(h.month)}" onchange="setHistoryFilter('month', this.value)"></div>` : ''}
+
+            <div class="summary-row">
+                <div class="summary-card"><div class="summary-label">Masuk</div><div class="summary-val" style="color:var(--green);">${fmtRp(sumIn)}</div></div>
+                <div class="summary-card"><div class="summary-label">Keluar</div><div class="summary-val" style="color:var(--red);">${fmtRp(sumOut)}</div></div>
+            </div>
+
+            <div class="card-title" style="margin-bottom:5px;">Tipe</div>
+            <div class="filter-row">
+                ${[['','Semua'],['income','Masuk'],['expense','Keluar'],['transfer','Transfer']].map(([k,lbl]) =>
+                    `<button class="filter-chip ${h.type === k ? 'active' : ''}" onclick="setHistoryFilter('type','${k}')">${lbl}</button>`
+                ).join('')}
+            </div>
+
+            ${getActiveWallets().length > 1 ? `
+                <div class="card-title" style="margin-bottom:5px;">Dompet</div>
+                <div class="filter-row">
+                    <button class="filter-chip ${!h.wallet ? 'active' : ''}" onclick="setHistoryFilter('wallet',0)">Semua</button>
+                    ${getActiveWallets().map(w => `<button class="filter-chip ${h.wallet === w.id ? 'active' : ''}" onclick="setHistoryFilter('wallet',${w.id})">${esc(w.name)}</button>`).join('')}
+                </div>` : ''}
+
+            ${Object.keys(grouped).length === 0
+                ? '<div class="empty-state">Tidak ada transaksi pada filter ini.</div>'
+                : Object.entries(grouped).map(([date, items]) => `
+                    <div class="sec-title">${fmtDate(date)}</div>
+                    <div class="trx-list">${items.map(t => renderTrxItem(t, wMap, cMap)).join('')}</div>
+                `).join('')}
+        `;
+    }
+
+    window.setHistoryFilter = function (key, val) {
+        state.history[key] = key === 'wallet' ? Number(val) : val;
+        renderHistory();
+    };
+
+    function renderReport() {
+        setTopbar('Laporan');
+        const r = state.report;
+        const cMap = getCatMap();
+        const isYearly = r.period === 'yearly';
+
+        const trxInRange = state.transactions.filter(t => {
+            if (t.type !== 'income' && t.type !== 'expense') return false;
+            return isYearly
+                ? (t.transaction_date || '').startsWith(String(r.year) + '-')
+                : (t.transaction_date || '').startsWith(r.month + '-');
+        });
+
+        let sumIn = 0, sumOut = 0;
+        const catTotals = {};
+        trxInRange.forEach(t => {
+            if (t.type === 'income') sumIn += Number(t.amount);
+            else {
+                sumOut += Number(t.amount);
+                const cname = cMap[t.category_id]?.name || 'Tanpa Kategori';
+                catTotals[cname] = (catTotals[cname] || 0) + Number(t.amount);
+            }
+        });
+        const net = sumIn - sumOut;
+        const catList = Object.entries(catTotals).sort((a, b) => b[1] - a[1]).slice(0, 8);
+        const maxCat = catList.length ? catList[0][1] : 1;
+
+        let bars = [];
+        let maxBar = 1;
+        if (isYearly) {
+            for (let m = 1; m <= 12; m++) {
+                const prefix = `${r.year}-${String(m).padStart(2, '0')}`;
+                let inc = 0, exp = 0;
+                trxInRange.forEach(t => {
+                    if (t.transaction_date.startsWith(prefix)) {
+                        if (t.type === 'income') inc += Number(t.amount);
+                        else exp += Number(t.amount);
+                    }
+                });
+                maxBar = Math.max(maxBar, inc, exp);
+                bars.push({ label: MONTH_NAMES[m - 1], inc, exp });
+            }
+        } else {
+            const byDay = {};
+            trxInRange.forEach(t => {
+                if (!byDay[t.transaction_date]) byDay[t.transaction_date] = { inc: 0, exp: 0 };
+                if (t.type === 'income') byDay[t.transaction_date].inc += Number(t.amount);
+                else byDay[t.transaction_date].exp += Number(t.amount);
+            });
+            bars = Object.keys(byDay).sort().map(d => {
+                const item = { label: d.slice(8), inc: byDay[d].inc, exp: byDay[d].exp };
+                maxBar = Math.max(maxBar, item.inc, item.exp);
+                return item;
+            });
+        }
+
+        const curYear = new Date().getFullYear();
+        const years = [];
+        let minY = curYear;
+        state.transactions.forEach(t => { const y = parseInt((t.transaction_date || '').slice(0, 4), 10); if (y && y < minY) minY = y; });
+        for (let y = curYear; y >= minY; y--) years.push(y);
+
+        const [my, mm] = r.month.split('-').map(Number);
+        const titlePeriod = isYearly ? `Ringkasan Tahun ${r.year}` : `Ringkasan ${MONTH_FULL[mm - 1]} ${my}`;
+
+        document.getElementById('app').innerHTML = `
+            <div class="seg-tabs cols-2">
+                <button class="seg-tab ${!isYearly ? 'active' : ''}" onclick="setReport('period','monthly')">Bulanan</button>
+                <button class="seg-tab ${isYearly ? 'active' : ''}" onclick="setReport('period','yearly')">Tahunan</button>
+            </div>
+            <div class="form-field">
+                ${isYearly
+                    ? `<select onchange="setReport('year', Number(this.value))">${years.map(y => `<option value="${y}" ${y === r.year ? 'selected' : ''}>Tahun ${y}</option>`).join('')}</select>`
+                    : `<input type="month" value="${esc(r.month)}" onchange="setReport('month', this.value)">`}
+            </div>
+
+            <div class="card">
+                <div class="card-title">${esc(titlePeriod)}</div>
+                <div style="display:flex;justify-content:space-between;margin-bottom:8px;font-size:14px;">
+                    <span style="color:var(--text-secondary);">Total Masuk</span><strong style="color:var(--green);">${fmtRp(sumIn)}</strong>
+                </div>
+                <div style="display:flex;justify-content:space-between;margin-bottom:10px;font-size:14px;">
+                    <span style="color:var(--text-secondary);">Total Keluar</span><strong style="color:var(--red);">${fmtRp(sumOut)}</strong>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding-top:10px;border-top:1px solid var(--border);font-size:15px;">
+                    <strong>Selisih</strong>
+                    <strong style="color:${net >= 0 ? 'var(--green)' : 'var(--red)'};">${net >= 0 ? '+' : '-'}${fmtRp(Math.abs(net))}</strong>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-title">${isYearly ? `Grafik Bulanan ${r.year}` : 'Grafik Harian'}</div>
+                ${bars.length === 0 ? '<div class="empty-state" style="padding:18px 0;">Belum ada transaksi di periode ini.</div>' : `
+                    <div class="chart-scroll">
+                        <div class="bar-grid">
+                            ${bars.map(b => `
+                                <div class="m-group" title="${esc(b.label)}: +${fmtShort(b.inc)} / -${fmtShort(b.exp)}">
+                                    <div class="m-pair">
+                                        <div class="m-bar i" style="height:${b.inc > 0 ? Math.max(4, Math.round(b.inc / maxBar * 100)) : 0}%;"></div>
+                                        <div class="m-bar e" style="height:${b.exp > 0 ? Math.max(4, Math.round(b.exp / maxBar * 100)) : 0}%;"></div>
+                                    </div>
+                                    <span class="m-label">${esc(b.label)}</span>
+                                </div>`).join('')}
+                        </div>
+                    </div>
+                    <div class="chart-legend">
+                        <span><span class="legend-dot" style="background:var(--green);"></span>Masuk</span>
+                        <span><span class="legend-dot" style="background:var(--red);"></span>Keluar</span>
+                    </div>`}
+            </div>
+
+            <div class="card">
+                <div class="card-title">Pengeluaran per Kategori</div>
+                ${catList.length === 0 ? '<div class="empty-state" style="padding:18px 0;">Belum ada pengeluaran.</div>' :
+                    catList.map(([name, total]) => `
+                        <div style="margin-bottom:12px;">
+                            <div style="display:flex;justify-content:space-between;font-size:13px;">
+                                <strong>${esc(name)}</strong>
+                                <strong style="color:var(--red);">${fmtRp(total)}</strong>
+                            </div>
+                            <div class="cat-bar-bg"><div class="cat-bar-fill" style="width:${Math.round(total / maxCat * 100)}%;"></div></div>
+                        </div>`).join('')}
+            </div>
+        `;
+    }
+
+    window.setReport = function (key, val) {
+        state.report[key] = val;
+        renderReport();
+    };
+
+    function renderCategories() {
+        setTopbar('Kategori', 'profile');
+        document.getElementById('app').innerHTML = `
+            <form class="card" onsubmit="addCategory(event)">
+                <div class="card-title">Tambah Kategori Baru</div>
+                <div class="form-row">
+                    <div class="form-field"><label>Nama</label><input type="text" id="newCatName" placeholder="Contoh: Freelance" maxlength="100" required></div>
+                    <div class="form-field"><label>Tipe</label><select id="newCatType"><option value="both">Keduanya</option><option value="income">Pemasukan</option><option value="expense">Pengeluaran</option></select></div>
+                </div>
+                <button type="submit" class="btn-primary">Tambah Kategori</button>
+            </form>
+
+            <div class="card-flush">
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border);">
+                    <span class="card-title" style="margin:0;">Daftar Kategori (${state.categories.length})</span>
+                    <button class="btn-xs" onclick="restoreCats()">Pulihkan Bawaan</button>
+                </div>
+                ${state.categories.length === 0 ? '<div class="empty-state">Belum ada kategori.</div>' :
+                    state.categories.map(c => `
+                        <div style="border-bottom:1px solid var(--border);">
+                            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;">
+                                <div><strong style="font-size:14px;">${esc(c.name)}</strong><span class="badge ${c.type}">${TYPE_LABELS[c.type]}</span></div>
+                                <div style="display:flex;gap:6px;">
+                                    <button class="btn-xs" onclick="editCatToggle(${c.id})">Edit</button>
+                                    <button class="btn-xs del" onclick="deleteCategory(${c.id}, '${esc(c.name)}')">Hapus</button>
+                                </div>
+                            </div>
+                            ${state.editingCatId === c.id ? `
+                                <form style="padding:12px 16px;background:var(--surface-2);border-top:1px solid var(--border);" onsubmit="saveCategoryEdit(event, ${c.id})">
+                                    <div class="form-row">
+                                        <div class="form-field" style="margin-bottom:8px;"><input type="text" id="editCatName" value="${esc(c.name)}" maxlength="100" required></div>
+                                        <div class="form-field" style="margin-bottom:8px;"><select id="editCatType">
+                                            <option value="both" ${c.type === 'both' ? 'selected' : ''}>Keduanya</option>
+                                            <option value="income" ${c.type === 'income' ? 'selected' : ''}>Pemasukan</option>
+                                            <option value="expense" ${c.type === 'expense' ? 'selected' : ''}>Pengeluaran</option>
+                                        </select></div>
+                                    </div>
+                                    <div style="display:flex;gap:8px;">
+                                        <button type="submit" class="btn-primary" style="padding:9px;">Simpan</button>
+                                        <button type="button" class="btn-outline" style="padding:9px;" onclick="editCatToggle(null)">Batal</button>
+                                    </div>
+                                </form>` : ''}
+                        </div>`).join('')}
+            </div>
+        `;
+    }
+
+    window.addCategory = async function (e) {
+        e.preventDefault();
+        const name = document.getElementById('newCatName').value.trim().slice(0, 100);
+        const type = document.getElementById('newCatType').value;
+        if (!name) return;
+        if (state.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+            return toast('Kategori sudah ada.', true);
+        }
+        await DompetkuDB.addItem('categories', { name, type });
+        await refreshData();
+        renderCategories();
+        toast('Kategori ditambahkan.');
+    };
+    window.editCatToggle = function (id) {
+        state.editingCatId = state.editingCatId === id ? null : id;
+        renderCategories();
+    };
+    window.saveCategoryEdit = async function (e, id) {
+        e.preventDefault();
+        const name = document.getElementById('editCatName').value.trim().slice(0, 100);
+        const type = document.getElementById('editCatType').value;
+        if (!name) return;
+        await DompetkuDB.putItem('categories', { id, name, type });
+        state.editingCatId = null;
+        await refreshData();
+        renderCategories();
+        toast('Kategori diperbarui.');
+    };
+    window.deleteCategory = async function (id, name) {
+        if (!confirm(`Hapus kategori "${name}"? Transaksi lama tetap tersimpan.`)) return;
+        await DompetkuDB.deleteItem('categories', id);
+        await refreshData();
+        renderCategories();
+        toast('Kategori dihapus.');
+    };
+    window.restoreCats = async function () {
+        const added = await DompetkuDB.restoreDefaultCategories();
+        await refreshData();
+        renderCategories();
+        toast(added > 0 ? `${added} kategori bawaan dipulihkan.` : 'Semua kategori bawaan sudah ada.');
+    };
+
+    function renderProfile() {
+        setTopbar('Profil');
+        document.getElementById('app').innerHTML = `
+            <div class="card" style="text-align:center;padding:24px 18px;">
+                <div style="width:68px;height:68px;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700;margin:0 auto 12px;">
+                    ${esc((state.displayName || 'K')[0].toUpperCase())}
+                </div>
+                <div style="font-size:18px;font-weight:700;">${esc(state.displayName)}</div>
+                <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${state.transactions.length} transaksi tersimpan di perangkat ini</div>
+            </div>
+
+            <div class="sec-title">Akun Lokal</div>
+            <form class="card" onsubmit="saveDisplayName(event)">
+                <div class="form-field" style="margin-bottom:10px;">
+                    <label>Nama Tampilan</label>
+                    <input type="text" id="profName" value="${esc(state.displayName)}" maxlength="60" required>
+                </div>
+                <button type="submit" class="btn-primary">Simpan Nama</button>
+            </form>
+
+            <div class="card-flush">
+                <button class="menu-item" onclick="navigate('categories')">
+                    <div class="menu-left">
+                        <div class="menu-icon">${ICONS.card}</div>
+                        <div>
+                            <div class="menu-label">Kategori</div>
+                            <div class="menu-sub">Edit, hapus, atau tambah kategori sendiri</div>
+                        </div>
+                    </div>
+                    <span style="color:var(--text-muted);font-size:18px;">›</span>
+                </button>
+            </div>
+
+            <div class="sec-title">Backup & Data Offline</div>
+            <div class="card-flush">
+                <button class="menu-item" onclick="exportBackup()">
+                    <div class="menu-left">
+                        <div class="menu-icon">${ICONS.down}</div>
+                        <div>
+                            <div class="menu-label">Export Backup (JSON)</div>
+                            <div class="menu-sub">Simpan salinan data ke file HP / Drive</div>
+                        </div>
+                    </div>
+                </button>
+                <label class="menu-item" style="cursor:pointer;">
+                    <div class="menu-left">
+                        <div class="menu-icon">${ICONS.up}</div>
+                        <div>
+                            <div class="menu-label">Import Backup (JSON)</div>
+                            <div class="menu-sub">Pulihkan data dari file backup</div>
+                        </div>
+                    </div>
+                    <input type="file" accept="application/json,.json" style="display:none;" onchange="importBackup(this)">
+                </label>
+                <button class="menu-item" onclick="resetAllData()">
+                    <div class="menu-left">
+                        <div class="menu-icon" style="background:var(--red-bg);color:var(--red);">!</div>
+                        <div>
+                            <div class="menu-label" style="color:var(--red);">Reset Semua Data</div>
+                            <div class="menu-sub">Hapus seluruh transaksi & dompet lokal</div>
+                        </div>
+                    </div>
+                </button>
+            </div>
+        `;
+    }
+
+    window.saveDisplayName = async function (e) {
+        e.preventDefault();
+        const name = document.getElementById('profName').value.trim().slice(0, 60);
+        if (!name) return;
+        await DompetkuDB.setSetting('display_name', name);
+        state.displayName = name;
+        renderProfile();
+        toast('Nama disimpan.');
+    };
+    window.exportBackup = async function () {
+        const data = await DompetkuDB.exportAll();
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `dompetku-backup-${today()}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        toast('Backup berhasil diunduh.');
+    };
+    window.importBackup = function (input) {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        if (!confirm('Import backup akan menimpa semua data lokal saat ini. Lanjutkan?')) {
+            input.value = '';
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = async ev => {
+            try {
+                const payload = JSON.parse(ev.target.result);
+                await DompetkuDB.importAll(payload);
+                await refreshData();
+                render();
+                toast('Backup berhasil dipulihkan.');
+            } catch (err) {
+                toast(err.message || 'File backup tidak valid.', true);
+            }
+        };
+        reader.readAsText(file);
+    };
+    window.resetAllData = async function () {
+        if (!confirm('Yakin hapus SEMUA data lokal? Pastikan sudah export backup dulu.')) return;
+        await DompetkuDB.resetAll();
+        await refreshData();
+        render();
+        toast('Semua data direset.');
+    };
+
+    function render() {
+        updateNav(state.view);
+        if (state.view === 'dashboard') renderDashboard();
+        else if (state.view === 'wallet') renderWallet();
+        else if (state.view === 'transaction') renderTransaction();
+        else if (state.view === 'detail') renderDetail();
+        else if (state.view === 'history') renderHistory();
+        else if (state.view === 'report') renderReport();
+        else if (state.view === 'categories') renderCategories();
+        else if (state.view === 'profile') renderProfile();
+    }
+
+    async function boot() {
+        applyTheme(localStorage.getItem('theme') || 'light');
+        await DompetkuDB.init();
+        await refreshData();
+        render();
+    }
+    boot();
+})();

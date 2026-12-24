@@ -1,0 +1,145 @@
+/* ===== QUICK NOMINAL PRESETS ===== */
+.quick-nominals {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: -6px 0 18px;
+}
+
+.qn-btn {
+    padding: 11px 8px;
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    font-family: inherit;
+    cursor: pointer;
+    transition: all 0.15s;
+    text-align: center;
+}
+
+.qn-btn:active {
+    transform: scale(0.96);
+    background: var(--accent-soft);
+    border-color: var(--text-primary);
+}
+
+.qn-btn span {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 500;
+    margin-right: 2px;
+}
+
+/* Active highlight for numpad-bound input */
+.numpad-target {
+    cursor: pointer;
+    caret-color: transparent;
+}
+
+.numpad-active-wrap {
+    border-color: var(--text-primary) !important;
+}
+
+/* ===== CUSTOM NUMPAD SHEET ===== */
+.numpad-backdrop {
+    position: fixed;
+    inset: 0;
+    background: transparent;
+    z-index: 180;
+    display: none;
+}
+
+.numpad-backdrop.open {
+    display: block;
+}
+
+.numpad-sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: var(--surface-3);
+    border-top: 1px solid var(--border);
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+    z-index: 200;
+    transform: translateY(105%);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.12);
+}
+
+.numpad-sheet.open {
+    transform: translateY(0);
+}
+
+.numpad-grid {
+    max-width: 480px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-rows: repeat(4, 52px);
+    gap: 6px;
+}
+
+.np-key {
+    background: var(--surface);
+    color: var(--text-primary);
+    border: none;
+    border-radius: 8px;
+    font-size: 20px;
+    font-weight: 600;
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    transition: background 0.1s, transform 0.08s;
+}
+
+.np-key:active {
+    background: var(--border);
+    transform: scale(0.96);
+}
+
+.np-key.np-zero {
+    grid-column: 1 / span 1;
+}
+
+.np-key.np-fn {
+    background: var(--surface-2);
+    color: var(--text-secondary);
+    font-size: 16px;
+}
+
+.np-key.np-fn svg {
+    width: 22px;
+    height: 22px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.np-key.np-done {
+    grid-column: 4;
+    grid-row: 2 / span 3;
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-size: 15px;
+    font-weight: 700;
+    box-shadow: none;
+}
+
+.np-key.np-done:active {
+    opacity: 0.85;
+}
+
+body.numpad-open {
+    padding-bottom: calc(260px + env(safe-area-inset-bottom, 0px)) !important;
+}
