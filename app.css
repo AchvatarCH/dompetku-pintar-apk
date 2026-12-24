@@ -192,13 +192,13 @@ button { font-family: inherit; cursor: pointer; }
 
 .form-field { margin-bottom: 12px; }
 .form-field label { display: block; font-size: 11px; font-weight: 700; color: var(--text-muted); margin-bottom: 5px; letter-spacing: .05em; text-transform: uppercase; }
-.form-field input, .form-field select {
+.form-field input, .form-field :is(select, .picker-trigger) {
     width: 100%; padding: 11px 12px; border: 1.5px solid var(--border);
     border-radius: var(--radius-sm); font-size: 14px; color: var(--text-primary);
     background: var(--surface); outline: none; font-family: inherit;
 }
-.form-field input:focus, .form-field select:focus { border-color: var(--text-primary); }
-.form-field select {
+.form-field input:focus, .form-field :is(select, .picker-trigger):focus { border-color: var(--text-primary); }
+.form-field :is(select, .picker-trigger) {
     appearance: none;
     -webkit-appearance: none;
     min-height: 48px;
@@ -211,8 +211,12 @@ button { font-family: inherit; cursor: pointer; }
     cursor: pointer;
     transition: border-color .18s, box-shadow .18s, background-color .18s;
 }
-.form-field select:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent); }
+.form-field :is(select, .picker-trigger):focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent); }
+.picker-trigger { text-align: left; overflow-wrap: anywhere; }
+.select-picker-backdrop::backdrop { background: transparent; }
+.select-picker-backdrop:not([open]) { display: none; }
 .select-picker-backdrop {
+    width: 100%; height: 100%; max-width: none; max-height: none; border: none; margin: 0;
     position: fixed; inset: 0; z-index: 260; display: flex; align-items: flex-end; justify-content: center;
     padding: 0 0 env(safe-area-inset-bottom, 0px); background: rgba(0,0,0,.48);
     opacity: 0; pointer-events: none; transition: opacity .2s ease;

@@ -138,71 +138,73 @@
         });
     }
 
-    function openSelectPicker(select) {
-        document.getElementById('selectPicker')?.remove();
-        const backdrop = document.createElement('div');
-        backdrop.id = 'selectPicker';
+    // Form dibuat ulang saat berpindah layar. Hanya tombol yang menerima tap.
+    const appRoot = document.getElementById('app');
+    function initPickers() {
+        for (const select of appRoot.querySelectorAll('.form-field select:not([hidden])')) {
+            const label = select.closest('.form-field').querySelector('label')?.textContent.trim() || 'Tahun';
+            const trigger = document.createElement('button');
+            trigger.type = 'button';
+            trigger.className = 'picker-trigger';
+            trigger.setAttribute('aria-haspopup', 'dialog');
+            trigger.disabled = select.disabled;
+            function sync() {
+                trigger.textContent = select.selectedOptions[0]?.textContent.trim() || 'Pilih opsi';
+                trigger.setAttribute('aria-label', label + ', ' + trigger.textContent);
+            }
+            sync();
+            select.hidden = true;
+            select.before(trigger);
+            select.addEventListener('change', sync);
+            trigger.addEventListener('click', () => openSelectPicker(select, label));
+        }
+    }
+    new MutationObserver(initPickers).observe(appRoot, { childList: true, subtree: true });
+
+    function openSelectPicker(select, label) {
+        const backdrop = document.createElement('dialog');
         backdrop.className = 'select-picker-backdrop';
-        backdrop.setAttribute('role', 'presentation');
+        backdrop.setAttribute('aria-label', label);
         const sheet = document.createElement('section');
         sheet.className = 'select-picker-sheet';
-        sheet.setAttribute('role', 'dialog');
-        sheet.setAttribute('aria-modal', 'true');
-        const label = select.closest('.form-field')?.querySelector('label')?.textContent || 'Pilih opsi';
         const heading = document.createElement('h2');
         heading.className = 'select-picker-title';
         heading.textContent = label;
         const list = document.createElement('div');
         list.className = 'select-picker-list';
-        const close = () => backdrop.remove();
         for (const option of select.options) {
             const item = document.createElement('button');
             item.type = 'button';
-            item.className = 'select-picker-option' + (option.value === select.value ? ' selected' : '');
-            item.setAttribute('aria-selected', option.value === select.value ? 'true' : 'false');
+            item.disabled = option.disabled;
+            item.className = 'select-picker-option';
+            item.setAttribute('aria-pressed', String(option.selected));
             const text = document.createElement('span');
             text.textContent = option.textContent.trim();
             item.append(text);
-            if (option.value === select.value) {
+            if (option.selected) {
+                item.classList.add('selected');
+                item.autofocus = true;
                 const check = document.createElement('span');
                 check.className = 'select-picker-check';
+                check.setAttribute('aria-hidden', 'true');
                 check.textContent = '✓';
                 item.append(check);
             }
             item.addEventListener('click', () => {
+                backdrop.close();
                 select.value = option.value;
                 select.dispatchEvent(new Event('change', { bubbles: true }));
-                close();
-                select.focus({ preventScroll: true });
             });
             list.append(item);
         }
         sheet.append(heading, list);
         backdrop.append(sheet);
-        backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
-        document.addEventListener('keydown', function onKey(e) {
-            if (!document.getElementById('selectPicker')) { document.removeEventListener('keydown', onKey); return; }
-            if (e.key === 'Escape') { close(); select.focus({ preventScroll: true }); document.removeEventListener('keydown', onKey); }
-        });
+        backdrop.addEventListener('click', e => { if (e.target === backdrop) backdrop.close(); });
+        backdrop.addEventListener('close', () => backdrop.remove(), { once: true });
         document.body.append(backdrop);
+        backdrop.showModal();
         requestAnimationFrame(() => backdrop.classList.add('open'));
     }
-
-    // Blokir picker native pada awal sentuhan, sebelum Chrome Android membukanya.
-    document.addEventListener('pointerdown', event => {
-        const select = event.target.closest('.form-field select');
-        if (!select || select.disabled || event.button > 0) return;
-        event.preventDefault();
-        openSelectPicker(select);
-    }, true);
-
-    // Click tanpa pointer berasal dari keyboard atau assistive technology.
-    document.addEventListener('click', event => {
-        const select = event.target.closest('.form-field select');
-        if (!select || select.disabled || event.detail !== 0) return;
-        event.preventDefault();
-        openSelectPicker(select);
-    });
 
     function applyTheme(t) {
         document.documentElement.setAttribute('data-theme', t);
@@ -1269,12 +1271,17 @@
         return 'Periksa kembali format isian ini.';
     }
 
+    function visibleControl(field) {
+        const trigger = field.previousElementSibling;
+        return trigger?.matches('.picker-trigger') ? trigger : field;
+    }
+
     function clear(field) {
         const error = errors.get(field);
         if (!error) return;
         error.remove();
-        field.removeAttribute('aria-invalid');
-        field.removeAttribute('aria-errormessage');
+        visibleControl(field).removeAttribute('aria-invalid');
+        visibleControl(field).removeAttribute('aria-errormessage');
         errors.delete(field);
     }
 
@@ -1289,15 +1296,15 @@
             error.id = 'field-warning-' + ++nextId;
             error.setAttribute('role', 'alert');
             (field.closest('.input-password') || field).after(error);
-            field.setAttribute('aria-invalid', 'true');
-            field.setAttribute('aria-errormessage', error.id);
+            visibleControl(field).setAttribute('aria-invalid', 'true');
+            visibleControl(field).setAttribute('aria-errormessage', error.id);
             errors.set(field, error);
         }
         error.textContent = message(field);
         if (!firstInvalid) {
             firstInvalid = field;
             setTimeout(() => {
-                if (firstInvalid.isConnected && !firstInvalid.validity.valid) firstInvalid.focus();
+                if (firstInvalid.isConnected && !firstInvalid.validity.valid) visibleControl(firstInvalid).focus();
                 firstInvalid = null;
             }, 0);
         }
