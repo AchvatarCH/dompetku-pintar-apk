@@ -1,8 +1,13 @@
 // IndexedDB Local Database untuk Dompetku Pintar (100% di perangkat user)
+// Mendukung isolasi database per akun Google (berdasarkan `sub`).
 (function () {
-    const DB_NAME = 'dompetku_local_db';
+    const GUEST_DB_NAME = 'dompetku_local_db';
+    const DB_KEY = 'dompetku_active_db';
     const DB_VERSION = 1;
+
+    let currentDbName = localStorage.getItem(DB_KEY) || GUEST_DB_NAME;
     let dbPromise = null;
+    let dbInstance = null;
 
     const DEFAULT_CATEGORIES = [
         { name: 'Makan & Minum', type: 'expense' },
@@ -17,10 +22,27 @@
         { name: 'Lainnya', type: 'both' }
     ];
 
-    function openDB() {
-        if (dbPromise) return dbPromise;
-        dbPromise = new Promise((resolve, reject) => {
-            const req = indexedDB.open(DB_NAME, DB_VERSION);
+    function sanitizeSub(sub) {
+        return String(sub || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    }
+
+    function getUserDbName(sub) {
+        const clean = sanitizeSub(sub);
+        return clean ? `dompetku_user_${clean}` : GUEST_DB_NAME;
+    }
+
+    function getActiveDbName() {
+        return currentDbName;
+    }
+
+    function isGuestDb() {
+        return currentDbName === GUEST_DB_NAME;
+    }
+
+    function openDB(name = currentDbName) {
+        if (dbPromise && name === currentDbName) return dbPromise;
+        const p = new Promise((resolve, reject) => {
+            const req = indexedDB.open(name, DB_VERSION);
             req.onupgradeneeded = e => {
                 const db = e.target.result;
                 if (!db.objectStoreNames.contains('wallets')) {
@@ -38,10 +60,44 @@
                     db.createObjectStore('settings', { keyPath: 'key' });
                 }
             };
-            req.onsuccess = () => resolve(req.result);
+            req.onsuccess = () => {
+                if (name === currentDbName) dbInstance = req.result;
+                resolve(req.result);
+            };
             req.onerror = () => reject(req.error);
         });
-        return dbPromise;
+        if (name === currentDbName) dbPromise = p;
+        return p;
+    }
+
+    function closeActiveDB() {
+        if (dbInstance) {
+            try { dbInstance.close(); } catch (_) {}
+            dbInstance = null;
+        }
+        dbPromise = null;
+    }
+
+    async function switchDatabase(targetName) {
+        const nextName = targetName || GUEST_DB_NAME;
+        if (nextName === currentDbName && dbInstance) {
+            await seedIfEmpty();
+            return nextName;
+        }
+        closeActiveDB();
+        currentDbName = nextName;
+        localStorage.setItem(DB_KEY, currentDbName);
+        await openDB(currentDbName);
+        await seedIfEmpty();
+        return currentDbName;
+    }
+
+    async function switchToGuest() {
+        return switchDatabase(GUEST_DB_NAME);
+    }
+
+    async function switchToUser(sub) {
+        return switchDatabase(getUserDbName(sub));
     }
 
     function reqToPromise(req) {
@@ -88,6 +144,10 @@
 
     async function setSetting(key, value) {
         return putItem('settings', { key, value });
+    }
+
+    async function deleteSetting(key) {
+        return deleteItem('settings', key);
     }
 
     async function seedIfEmpty() {
@@ -137,6 +197,71 @@
             }
         }
         return added;
+    }
+
+    async function hasUserData(dbName = currentDbName) {
+        const db = dbName === currentDbName ? await openDB() : await openDB(dbName);
+        const [wallets, transactions] = await Promise.all([
+            new Promise((res, rej) => { const r = db.transaction('wallets', 'readonly').objectStore('wallets').getAll(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }),
+            new Promise((res, rej) => { const r = db.transaction('transactions', 'readonly').objectStore('transactions').getAll(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })
+        ]);
+        if (dbName !== currentDbName) {
+            try { db.close(); } catch (_) {}
+        }
+        return transactions.length > 0 || wallets.some(w => !w.is_default || Number(w.balance) > 0);
+    }
+
+    // Export isi DB aktif (tanpa token / secret)
+    async function exportAll() {
+        const [wallets, categories, transactions, settings] = await Promise.all([
+            getAll('wallets'),
+            getAll('categories'),
+            getAll('transactions'),
+            getAll('settings')
+        ]);
+        const safeSettings = settings.filter(s =>
+            s.key !== 'google_access_token' &&
+            s.key !== 'google_token_expires' &&
+            s.key !== 'drive_last_remote_modified'
+        );
+        return {
+            app: 'Dompetku Pintar Local',
+            version: 1,
+            exported_at: new Date().toISOString(),
+            data: { wallets, categories, transactions, settings: safeSettings }
+        };
+    }
+
+    // Import ke DB aktif (mempertahankan key lokal tertentu jika diminta)
+    async function importAll(payload) {
+        if (!payload || !payload.data || !Array.isArray(payload.data.wallets)) {
+            throw new Error('Format file backup tidak valid.');
+        }
+        const db = await openDB();
+        const preservedKeys = ['google_profile', 'drive_last_remote_modified', 'google_last_sync', 'pin_enabled', 'pin_hash', 'pin_salt'];
+        const preserved = {};
+        for (const k of preservedKeys) {
+            const v = await getSetting(k, undefined);
+            if (v !== undefined) preserved[k] = v;
+        }
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(['wallets', 'categories', 'transactions', 'settings'], 'readwrite');
+            for (const name of ['wallets', 'categories', 'transactions', 'settings']) {
+                const store = tx.objectStore(name);
+                store.clear();
+                for (const item of (payload.data[name] || [])) {
+                    if (name === 'settings' && (item.key === 'google_access_token' || item.key === 'google_token_expires')) continue;
+                    store.put(item);
+                }
+            }
+            const sStore = tx.objectStore('settings');
+            for (const [key, value] of Object.entries(preserved)) {
+                sStore.put({ key, value });
+            }
+            sStore.put({ key: 'seeded', value: true });
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => reject(tx.error || new Error('Gagal mengimpor backup.'));
+        });
     }
 
     // Atomic: tambah transaksi + update saldo dompet
@@ -353,40 +478,6 @@
         });
     }
 
-    async function exportAll() {
-        const [wallets, categories, transactions, settings] = await Promise.all([
-            getAll('wallets'),
-            getAll('categories'),
-            getAll('transactions'),
-            getAll('settings')
-        ]);
-        return {
-            app: 'Dompetku Pintar Local',
-            version: 1,
-            exported_at: new Date().toISOString(),
-            data: { wallets, categories, transactions, settings }
-        };
-    }
-
-    async function importAll(payload) {
-        if (!payload || !payload.data || !Array.isArray(payload.data.wallets)) {
-            throw new Error('Format file backup tidak valid.');
-        }
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(['wallets', 'categories', 'transactions', 'settings'], 'readwrite');
-            for (const name of ['wallets', 'categories', 'transactions', 'settings']) {
-                const store = tx.objectStore(name);
-                store.clear();
-                for (const item of (payload.data[name] || [])) {
-                    store.put(item);
-                }
-            }
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => reject(tx.error || new Error('Gagal mengimpor backup.'));
-        });
-    }
-
     async function resetAll() {
         const db = await openDB();
         await new Promise((resolve, reject) => {
@@ -401,28 +492,14 @@
     }
 
     window.DompetkuDB = {
-        async saveOpening(key, value, expected) {
-            const db = await openDB();
-            const id = Number(key.split(':')[1]);
-            return new Promise((resolve, reject) => {
-                const tx = db.transaction(['wallets','transactions','settings'], 'readwrite');
-                tx.oncomplete = () => resolve();
-                tx.onabort = () => reject(tx.error);
-                const store = tx.objectStore('wallets');
-                const wallet = store.get(id);
-                const rows = tx.objectStore('transactions').getAll();
-                rows.onsuccess = () => {
-                    let balance = value;
-                    for (const t of rows.result) {
-                        if (+t.wallet_id === id) balance += t.type === 'income' ? +t.amount : -t.amount;
-                        if (t.type === 'transfer' && +t.to_wallet_id === id) balance += +t.amount;
-                    }
-                    if (!wallet.result?.is_active || balance < 0 || balance !== expected) return tx.abort();
-                    store.put({...wallet.result, balance});
-                    tx.objectStore('settings').put({key, value});
-                };
-            });
-        },
+        GUEST_DB_NAME,
+        getActiveDbName,
+        getUserDbName,
+        isGuestDb,
+        switchDatabase,
+        switchToGuest,
+        switchToUser,
+        hasUserData,
         init: seedIfEmpty,
         getAll,
         getById,
@@ -431,6 +508,7 @@
         deleteItem,
         getSetting,
         setSetting,
+        deleteSetting,
         restoreDefaultCategories,
         addTransaction,
         updateTransaction,

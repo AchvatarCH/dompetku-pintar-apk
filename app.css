@@ -399,9 +399,17 @@ button { font-family: inherit; cursor: pointer; }
 .fab svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; }
 
 .offline-pill {
-    font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 12px;
-    background: var(--green-bg); color: var(--green); letter-spacing: .03em;
+    font-size: 10.5px; font-weight: 700; padding: 4px 10px; border-radius: 12px;
+    background: var(--green-bg); color: var(--green); letter-spacing: .02em;
+    border: none; cursor: pointer; font-family: inherit;
+    display: inline-flex; align-items: center; gap: 4px;
+    white-space: nowrap; transition: opacity 0.15s, transform 0.1s;
 }
+.offline-pill:active { transform: scale(0.95); }
+.offline-pill.unsaved { background: #fef3c7; color: #b45309; }
+[data-theme="dark"] .offline-pill.unsaved { background: #3b2a08; color: #fbbf24; }
+.offline-pill.saving { background: var(--blue-bg); color: var(--blue); }
+.offline-pill.local { background: var(--surface-3); color: var(--text-secondary); }
 
 /* ===== CUSTOM CONFIRM BOTTOM-SHEET MODAL ===== */
 .confirm-backdrop {
@@ -433,7 +441,15 @@ button { font-family: inherit; cursor: pointer; }
 .confirm-icon.neutral { background: var(--surface-3); color: var(--text-primary); }
 .confirm-icon svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .confirm-title { font-size: 18px; font-weight: 700; text-align: center; color: var(--text-primary); margin-bottom: 6px; letter-spacing: -0.3px; }
-.confirm-msg { font-size: 14px; line-height: 1.5; text-align: center; color: var(--text-secondary); margin-bottom: 22px; }
+.confirm-msg { font-size: 14px; line-height: 1.5; text-align: center; color: var(--text-secondary); margin-bottom: 18px; }
+.confirm-check {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    font-size: 13px; color: var(--text-secondary); margin-bottom: 18px; cursor: pointer;
+    user-select: none; -webkit-user-select: none;
+}
+.confirm-check input[type="checkbox"] {
+    width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer;
+}
 .confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .confirm-btn {
     padding: 13px; border-radius: var(--radius-sm);
@@ -444,6 +460,96 @@ button { font-family: inherit; cursor: pointer; }
 .confirm-btn.cancel { background: transparent; border: 1.5px solid var(--border); color: var(--text-secondary); }
 .confirm-btn.ok { background: var(--accent); color: var(--accent-fg); }
 .confirm-btn.ok.danger { background: var(--red); color: #fff; }
+
+/* ===== GOOGLE ACCOUNT & SYNC CARD ===== */
+.google-card { padding: 16px; }
+.google-row { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.google-avatar {
+    width: 46px; height: 46px; border-radius: 50%;
+    background: var(--surface-3); color: var(--text-primary);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px; font-weight: 700; overflow: hidden; flex-shrink: 0;
+}
+.google-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.google-btn {
+    width: 100%; padding: 12px 14px;
+    background: var(--surface); color: var(--text-primary);
+    border: 1.5px solid var(--border); border-radius: var(--radius-sm);
+    font-size: 14px; font-weight: 700; font-family: inherit;
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+}
+.google-btn:active { background: var(--surface-3); }
+.sync-note {
+    font-size: 12px; color: var(--text-muted); line-height: 1.5;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px; margin-top: 10px;
+}
+
+/* ===== TOGGLE SWITCH ===== */
+.switch-toggle {
+    position: relative; width: 46px; height: 26px;
+    border-radius: 13px; border: none; background: var(--border);
+    cursor: pointer; transition: background 0.2s; flex-shrink: 0; padding: 0;
+}
+.switch-toggle::after {
+    content: ''; position: absolute; width: 20px; height: 20px;
+    left: 3px; top: 3px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); transition: transform 0.2s;
+}
+.switch-toggle.on { background: var(--green); }
+.switch-toggle.on::after { transform: translateX(20px); }
+
+/* ===== PIN LOCK OVERLAY (ALA SEABANK) ===== */
+.pin-overlay {
+    position: fixed; inset: 0; z-index: 400;
+    background: var(--bg); color: var(--text-primary);
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: calc(14px + env(safe-area-inset-top, 0px)) 20px calc(24px + env(safe-area-inset-bottom, 0px));
+    opacity: 0; transform: translateY(14px); transition: opacity 0.2s, transform 0.2s;
+}
+.pin-overlay.open { opacity: 1; transform: translateY(0); }
+.pin-top { display: flex; align-items: center; justify-content: space-between; }
+.pin-brand { font-size: 14px; font-weight: 700; color: var(--text-muted); letter-spacing: -0.2px; }
+.pin-center { text-align: center; padding: 10px 0; }
+.pin-lock-badge {
+    width: 52px; height: 52px; border-radius: 16px;
+    background: var(--accent); color: var(--accent-fg);
+    display: flex; align-items: center; justify-content: center;
+    margin: 0 auto 16px;
+}
+.pin-lock-badge svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pin-title { font-size: 20px; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.3px; }
+.pin-sub { font-size: 13.5px; color: var(--text-muted); margin-bottom: 24px; }
+.pin-dots { display: flex; justify-content: center; gap: 14px; margin-bottom: 14px; }
+.pin-dot {
+    width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid var(--border); background: transparent;
+    transition: all 0.14s ease;
+}
+.pin-dot.filled { border-color: var(--accent); background: var(--accent); transform: scale(1.1); }
+.pin-dots.shake { animation: pinShake 0.35s ease; }
+@keyframes pinShake {
+    0%, 100% { transform: translateX(0); }
+    20%, 60% { transform: translateX(-8px); }
+    40%, 80% { transform: translateX(8px); }
+}
+.pin-error { min-height: 18px; font-size: 12.5px; font-weight: 600; color: var(--red); }
+.pin-pad {
+    max-width: 340px; width: 100%; margin: 0 auto;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+}
+.pin-key {
+    height: 60px; border-radius: 16px; border: none;
+    background: var(--surface); color: var(--text-primary);
+    font-size: 24px; font-weight: 600; font-family: inherit;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    transition: background 0.1s, transform 0.08s;
+}
+.pin-key:active { background: var(--border); transform: scale(0.95); }
+.pin-key.empty { background: transparent; box-shadow: none; pointer-events: none; }
+.pin-key.fn { background: transparent; box-shadow: none; color: var(--text-secondary); }
+.pin-key.fn svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .field-warning {
     color: var(--red, #dc2626);

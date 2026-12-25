@@ -14,7 +14,12 @@
         receiptTemp: null,
         editingCatId: null,
         showAddWallet: false,
-        showEditTrx: false
+        showEditTrx: false,
+        googleProfile: null,
+        googleLastSync: null,
+        pinEnabled: false,
+        localDirty: false,
+        isSyncing: false
     };
 
     const ICONS = {
@@ -216,18 +221,26 @@
     };
 
     async function refreshData() {
-        const [wallets, categories, transactions, hideBalance, displayName] = await Promise.all([
+        const [wallets, categories, transactions, hideBalance, displayName, googleProfile, googleLastSync, pinEnabled, localDirty] = await Promise.all([
             DompetkuDB.getAll('wallets'),
             DompetkuDB.getAll('categories'),
             DompetkuDB.getAll('transactions'),
             DompetkuDB.getSetting('hide_balance', false),
-            DompetkuDB.getSetting('display_name', 'Kamu')
+            DompetkuDB.getSetting('display_name', 'Kamu'),
+            DompetkuDB.getSetting('google_profile', null),
+            DompetkuDB.getSetting('google_last_sync', null),
+            window.DompetkuPin ? DompetkuPin.isEnabled() : Promise.resolve(false),
+            DompetkuDB.getSetting('local_dirty', false)
         ]);
         state.wallets = wallets.sort((a, b) => (b.is_active - a.is_active) || a.type.localeCompare(b.type) || a.id - b.id);
         state.categories = categories.sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
         state.transactions = transactions.sort((a, b) => b.transaction_date.localeCompare(a.transaction_date) || (b.created_at || '').localeCompare(a.created_at || ''));
         state.hideBalance = Boolean(hideBalance);
         state.displayName = displayName || 'Kamu';
+        state.googleProfile = googleProfile;
+        state.googleLastSync = googleLastSync;
+        state.pinEnabled = Boolean(pinEnabled);
+        state.localDirty = Boolean(localDirty);
     }
 
     function getWalletMap() {
@@ -259,12 +272,106 @@
         return getActiveWallets().reduce((s, w) => s + Number(w.balance), 0);
     }
 
+    let autoSaveTimer = null;
+
+    function getSyncPillInfo() {
+        if (state.isSyncing) {
+            return { text: 'Menyimpan...', cls: 'saving' };
+        }
+        if (state.localDirty && state.googleProfile) {
+            return { text: 'Belum tersimpan', cls: 'unsaved' };
+        }
+        if (state.localDirty && !navigator.onLine) {
+            return { text: 'Belum tersimpan', cls: 'unsaved' };
+        }
+        if (state.googleProfile) {
+            return { text: 'Tersimpan ✓', cls: '' };
+        }
+        return { text: 'Lokal', cls: 'local' };
+    }
+
+    function updateSyncPill() {
+        const pill = document.getElementById('syncStatusPill');
+        if (!pill) return;
+        const info = getSyncPillInfo();
+        pill.textContent = info.text;
+        pill.className = 'offline-pill' + (info.cls ? ' ' + info.cls : '');
+    }
+
+    window.onSyncPillClick = async function () {
+        if (state.isSyncing) return;
+
+        if (!navigator.onLine && state.localDirty) {
+            await showConfirm({
+                title: 'Nyalakan Internet',
+                message: 'Nyalakan data seluler atau WiFi untuk menyimpan perubahan ke Google Drive. Tenang, data kamu sudah aman tersimpan di perangkat ini.',
+                confirmText: 'Mengerti',
+                cancelText: 'Tutup',
+                danger: false
+            });
+            return;
+        }
+
+        if (!state.googleProfile) {
+            await showConfirm({
+                title: 'Penyimpanan Lokal',
+                message: 'Data tersimpan di perangkat ini. Hubungkan akun Google di menu Profil jika ingin backup otomatis ke Google Drive.',
+                confirmText: 'Buka Profil',
+                cancelText: 'Tutup',
+                danger: false
+            }).then(go => { if (go) navigate('profile'); });
+            return;
+        }
+
+        if (state.localDirty) {
+            await window.googlePush(false, false);
+        } else {
+            toast('Semua data sudah tersimpan di Google Drive.');
+        }
+    };
+
+    function scheduleAutoSave() {
+        clearTimeout(autoSaveTimer);
+        if (!state.googleProfile || !state.localDirty) return;
+        if (!navigator.onLine) return;
+        if (!window.DompetkuDrive || !DompetkuDrive.hasActiveToken()) return;
+
+        autoSaveTimer = setTimeout(() => {
+            if (state.localDirty && state.googleProfile && navigator.onLine && DompetkuDrive.hasActiveToken()) {
+                window.googlePush(false, true);
+            }
+        }, 1800);
+    }
+
+    async function markDirty() {
+        state.localDirty = true;
+        await DompetkuDB.setSetting('local_dirty', true);
+        updateSyncPill();
+        scheduleAutoSave();
+    }
+
+    window.addEventListener('online', () => {
+        updateSyncPill();
+        if (state.localDirty && state.googleProfile) {
+            if (window.DompetkuDrive && DompetkuDrive.hasActiveToken()) {
+                scheduleAutoSave();
+            } else {
+                toast('Online kembali — ketuk "Belum tersimpan" untuk sync ke Drive.');
+            }
+        }
+    });
+    window.addEventListener('offline', () => {
+        clearTimeout(autoSaveTimer);
+        updateSyncPill();
+    });
+
     function setTopbar(title, backTarget = null) {
         const tb = document.getElementById('topbar');
+        const info = getSyncPillInfo();
         tb.innerHTML = `
             ${backTarget
                 ? `<button class="icon-btn" onclick="goBack('${backTarget}')" aria-label="Kembali">${ICONS.back}</button>`
-                : `<span class="offline-pill">Lokal</span>`}
+                : `<button type="button" id="syncStatusPill" class="offline-pill ${info.cls}" onclick="onSyncPillClick()">${esc(info.text)}</button>`}
             <span class="topbar-brand">${esc(title)}</span>
             <button class="icon-btn" onclick="toggleTheme()" aria-label="Toggle tema">${ICONS.sun}${ICONS.moon}</button>
         `;
@@ -551,6 +658,7 @@
         });
         state.showAddWallet = false;
         DompetkuNumpad.close();
+        await markDirty();
         await refreshData();
         renderWallet();
         toast(`"${name}" ditambahkan.`);
@@ -568,6 +676,7 @@
         if (!w) return;
         w.is_active = false;
         await DompetkuDB.putItem('wallets', w);
+        await markDirty();
         await refreshData();
         renderWallet();
         toast('E-wallet dinonaktifkan.');
@@ -689,6 +798,7 @@
             });
             state.receiptTemp = null;
             DompetkuNumpad.close();
+            await markDirty();
             toast('Transaksi berhasil disimpan.');
             await navigate('dashboard', true);
         } catch (err) {
@@ -778,6 +888,7 @@
             });
             state.showEditTrx = false;
             DompetkuNumpad.close();
+            await markDirty();
             await refreshData();
             renderDetail();
             toast('Perubahan disimpan.');
@@ -795,6 +906,7 @@
         if (!ok) return;
         try {
             await DompetkuDB.deleteTransaction(id);
+            await markDirty();
             toast('Transaksi dihapus.');
             await navigate('history', true);
         } catch (err) {
@@ -1078,6 +1190,7 @@
             return toast('Kategori sudah ada.', true);
         }
         await DompetkuDB.addItem('categories', { name, type });
+        await markDirty();
         await refreshData();
         renderCategories();
         toast('Kategori ditambahkan.');
@@ -1093,6 +1206,7 @@
         if (!name) return;
         await DompetkuDB.putItem('categories', { id, name, type });
         state.editingCatId = null;
+        await markDirty();
         await refreshData();
         renderCategories();
         toast('Kategori diperbarui.');
@@ -1106,26 +1220,98 @@
         });
         if (!ok) return;
         await DompetkuDB.deleteItem('categories', id);
+        await markDirty();
         await refreshData();
         renderCategories();
         toast('Kategori dihapus.');
     };
     window.restoreCats = async function () {
         const added = await DompetkuDB.restoreDefaultCategories();
+        if (added > 0) await markDirty();
         await refreshData();
         renderCategories();
         toast(added > 0 ? `${added} kategori bawaan dipulihkan.` : 'Semua kategori bawaan sudah ada.');
     };
 
+    function fmtSyncTime(iso) {
+        if (!iso) return 'Belum pernah disinkronkan';
+        try {
+            const d = new Date(iso);
+            return `Terakhir sync: ${d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}, ${d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`;
+        } catch (_) {
+            return 'Sudah disinkronkan';
+        }
+    }
+
     function renderProfile() {
         setTopbar('Profil');
+        const g = state.googleProfile;
+        const driveReady = window.DompetkuDrive && DompetkuDrive.isConfigured();
+        const lockIcon = `<svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
+        const gLogo = `<svg width="18" height="18" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.3 0-9.7-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>`;
+
         document.getElementById('app').innerHTML = `
             <div class="card" style="text-align:center;padding:24px 18px;">
-                <div style="width:68px;height:68px;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700;margin:0 auto 12px;">
-                    ${esc((state.displayName || 'K')[0].toUpperCase())}
+                <div style="width:68px;height:68px;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700;margin:0 auto 12px;overflow:hidden;">
+                    ${g?.picture ? `<img src="${esc(g.picture)}" alt="Avatar" style="width:100%;height:100%;object-fit:cover;">` : esc((g?.name || state.displayName || 'K')[0].toUpperCase())}
                 </div>
                 <div style="font-size:18px;font-weight:700;">${esc(state.displayName)}</div>
-                <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${state.transactions.length} transaksi tersimpan di perangkat ini</div>
+                ${g?.email ? `<div style="font-size:13px;color:var(--text-secondary);margin-top:3px;">${esc(g.email)}</div>` : ''}
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">${state.transactions.length} transaksi tersimpan di perangkat ini</div>
+            </div>
+
+            <div class="sec-title">Sinkronisasi Google Drive</div>
+            <div class="card google-card">
+                ${g ? `
+                    <div class="google-row">
+                        <div class="google-avatar">
+                            ${g.picture ? `<img src="${esc(g.picture)}" alt="Google">` : esc((g.name || 'G')[0].toUpperCase())}
+                        </div>
+                        <div style="flex:1;min-width:0;">
+                            <div style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(g.name)}</div>
+                            <div style="font-size:12.5px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(g.email)}</div>
+                            <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${esc(fmtSyncTime(state.googleLastSync))}</div>
+                        </div>
+                    </div>
+                    <div class="form-row" style="margin-bottom:8px;">
+                        <button type="button" class="btn-primary" style="padding:11px;font-size:13px;" onclick="googlePush()">Simpan ke Drive</button>
+                        <button type="button" class="btn-outline" style="padding:11px;font-size:13px;" onclick="googlePull()">Pulihkan</button>
+                    </div>
+                    <button type="button" class="btn-xs del" style="width:100%;padding:9px;font-size:12px;" onclick="googleSignOut()">Keluar dari Akun Google</button>
+                ` : `
+                    <p style="font-size:13px;color:var(--text-secondary);line-height:1.5;margin-bottom:12px;">
+                        Simpan backup otomatis ke folder privat Google Drive milikmu sendiri — tanpa database server.
+                    </p>
+                    <button type="button" class="google-btn" onclick="googleSignIn()">
+                        ${gLogo}<span>Login dengan Google</span>
+                    </button>
+                    ${!driveReady ? `<div class="sync-note">Client ID Google belum diisi. Isi <strong>GOOGLE_CLIENT_ID</strong> di file <strong>drive-sync.js</strong> agar tombol login aktif.</div>` : ''}
+                `}
+            </div>
+
+            <div class="sec-title">Keamanan</div>
+            <div class="card-flush">
+                <div class="menu-item">
+                    <div class="menu-left">
+                        <div class="menu-icon">${lockIcon}</div>
+                        <div>
+                            <div class="menu-label">Kunci Aplikasi (PIN)</div>
+                            <div class="menu-sub">${state.pinEnabled ? 'Minta 6 digit PIN saat membuka aplikasi' : 'Mati — langsung masuk ke beranda'}</div>
+                        </div>
+                    </div>
+                    <button type="button" class="switch-toggle ${state.pinEnabled ? 'on' : ''}" role="switch" aria-checked="${state.pinEnabled}" aria-label="Toggle kunci PIN" onclick="togglePinLock()"></button>
+                </div>
+                ${state.pinEnabled ? `
+                    <button type="button" class="menu-item" onclick="changePinLock()">
+                        <div class="menu-left">
+                            <div class="menu-icon">${ICONS.card}</div>
+                            <div>
+                                <div class="menu-label">Ubah PIN</div>
+                                <div class="menu-sub">Ganti 6 digit PIN keamananmu</div>
+                            </div>
+                        </div>
+                        <span style="color:var(--text-muted);font-size:18px;">›</span>
+                    </button>` : ''}
             </div>
 
             <div class="sec-title">Akun Lokal</div>
@@ -1184,12 +1370,177 @@
         `;
     }
 
+    window.googleSignIn = async function () {
+        try {
+            const wasGuest = DompetkuDB.isGuestDb();
+            const guestHasData = wasGuest ? await DompetkuDB.hasUserData(DompetkuDB.GUEST_DB_NAME) : false;
+            const guestPayload = (wasGuest && guestHasData) ? await DompetkuDB.exportAll() : null;
+
+            const profile = await DompetkuDrive.signIn();
+            const targetDb = DompetkuDB.getUserDbName(profile.sub);
+            const targetHasData = await DompetkuDB.hasUserData(targetDb);
+
+            // Isolasi penuh: pindah ke IndexedDB khusus akun Google `sub` ini
+            await DompetkuDB.switchToUser(profile.sub);
+            await DompetkuDB.setSetting('google_profile', profile);
+
+            let linkedFromGuest = false;
+            if (guestPayload && !targetHasData) {
+                const linkNow = await showConfirm({
+                    title: 'Kaitkan Data Lokal ke Akun?',
+                    message: `Ditemukan data lokal yang belum terhubung ke akun. Salin & kaitkan ke ${profile.email} supaya aman? (Jika pilih Nanti, database akun ini tetap terpisah.)`,
+                    confirmText: 'Kaitkan & Simpan',
+                    cancelText: 'Mulai Terpisah',
+                    danger: false
+                });
+                if (linkNow) {
+                    await DompetkuDB.importAll(guestPayload);
+                    await DompetkuDB.setSetting('google_profile', profile);
+                    linkedFromGuest = true;
+                }
+            }
+
+            await refreshData();
+            if ((!state.displayName || state.displayName === 'Kamu') && profile.name) {
+                state.displayName = profile.name;
+                await DompetkuDB.setSetting('display_name', profile.name);
+            }
+            renderProfile();
+
+            if (linkedFromGuest) {
+                await window.googlePush();
+                return;
+            }
+            toast(`Masuk sebagai ${profile.email}`);
+        } catch (err) {
+            toast(err.message || 'Gagal login Google.', true);
+        }
+    };
+    window.googleSignOut = async function () {
+        const ok = await showConfirm({
+            title: 'Keluar dari Google?',
+            message: 'Sesi Google akan ditutup dan aplikasi kembali ke penyimpanan lokal terpisah agar data antar-akun tidak tercampur.',
+            confirmText: 'Keluar',
+            danger: false
+        });
+        if (!ok) return;
+        await DompetkuDrive.signOut();
+        await DompetkuDB.switchToGuest();
+        await refreshData();
+        renderProfile();
+        toast('Berhasil keluar. Penyimpanan akun dipisahkan.');
+    };
+    window.googlePush = async function (force = false, silent = false) {
+        if (state.isSyncing) return;
+        if (!navigator.onLine) {
+            if (!silent) {
+                await showConfirm({
+                    title: 'Nyalakan Internet',
+                    message: 'Nyalakan data seluler atau WiFi untuk menyimpan perubahan ke Google Drive.',
+                    confirmText: 'Mengerti',
+                    cancelText: 'Tutup',
+                    danger: false
+                });
+            }
+            return;
+        }
+        state.isSyncing = true;
+        updateSyncPill();
+        try {
+            if (!silent) toast('Menyimpan ke Google Drive...');
+            const payload = await DompetkuDB.exportAll();
+            const syncedAt = await DompetkuDrive.pushBackup(payload, { force });
+            state.googleLastSync = syncedAt;
+            state.localDirty = false;
+            await DompetkuDB.setSetting('local_dirty', false);
+            state.isSyncing = false;
+            updateSyncPill();
+            if (state.view === 'profile') renderProfile();
+            toast(silent ? 'Otomatis tersimpan ke Drive ✓' : 'Backup tersimpan di Google Drive.');
+        } catch (err) {
+            state.isSyncing = false;
+            updateSyncPill();
+            if (err && err.code === 'SYNC_CONFLICT') {
+                if (silent) {
+                    toast('Ada perubahan dari perangkat lain. Ketuk "Belum tersimpan".', true);
+                    return;
+                }
+                const remoteTime = err.remoteModifiedTime
+                    ? new Date(err.remoteModifiedTime).toLocaleString('id-ID')
+                    : 'lebih baru';
+                const overwrite = await showConfirm({
+                    title: 'Konflik Backup Terdeteksi',
+                    message: `Backup di Google Drive berubah di perangkat lain (${remoteTime}). Timpa backup di Drive dengan data perangkat ini, atau batal lalu klik Pulihkan dulu?`,
+                    confirmText: 'Timpa Drive',
+                    cancelText: 'Batal',
+                    danger: true
+                });
+                if (overwrite) {
+                    await window.googlePush(true, false);
+                }
+                return;
+            }
+            if (!silent) toast(err.message || 'Gagal menyimpan ke Google Drive.', true);
+        }
+    };
+    window.googlePull = async function () {
+        const ok = await showConfirm({
+            title: 'Pulihkan dari Drive?',
+            message: 'Data akun di perangkat ini akan diganti dengan backup terbaru dari Google Drive kamu.',
+            confirmText: 'Pulihkan',
+            danger: false
+        });
+        if (!ok) return;
+        try {
+            toast('Mengunduh dari Google Drive...');
+            const { payload, modifiedTime } = await DompetkuDrive.pullBackup();
+            await DompetkuDB.importAll(payload);
+            await Promise.all([
+                DompetkuDB.setSetting('drive_last_remote_modified', modifiedTime),
+                DompetkuDB.setSetting('google_last_sync', modifiedTime),
+                DompetkuDB.setSetting('local_dirty', false)
+            ]);
+            state.localDirty = false;
+            await refreshData();
+            updateSyncPill();
+            renderProfile();
+            toast('Data berhasil dipulihkan dari Google Drive.');
+        } catch (err) {
+            toast(err.message || 'Gagal memulihkan dari Google Drive.', true);
+        }
+    };
+
+    window.togglePinLock = async function () {
+        if (state.pinEnabled) {
+            const ok = await DompetkuPin.promptVerify('Matikan Kunci PIN', 'Masukkan PIN saat ini untuk menonaktifkan kunci');
+            if (!ok) return;
+            await DompetkuPin.disablePin();
+            state.pinEnabled = false;
+            renderProfile();
+            toast('Kunci PIN dimatikan.');
+        } else {
+            const ok = await DompetkuPin.promptSetup();
+            if (!ok) return;
+            state.pinEnabled = true;
+            renderProfile();
+            toast('Kunci PIN 6 digit aktif.');
+        }
+    };
+    window.changePinLock = async function () {
+        const verified = await DompetkuPin.promptVerify('PIN Lama', 'Masukkan PIN kamu saat ini');
+        if (!verified) return;
+        const ok = await DompetkuPin.promptSetup();
+        if (!ok) return;
+        toast('PIN berhasil diperbarui.');
+    };
+
     window.saveDisplayName = async function (e) {
         e.preventDefault();
         const name = document.getElementById('profName').value.trim().slice(0, 60);
         if (!name) return;
         await DompetkuDB.setSetting('display_name', name);
         state.displayName = name;
+        await markDirty();
         renderProfile();
         toast('Nama disimpan.');
     };
@@ -1221,6 +1572,7 @@
             try {
                 const payload = JSON.parse(ev.target.result);
                 await DompetkuDB.importAll(payload);
+                await markDirty();
                 await refreshData();
                 render();
                 toast('Backup berhasil dipulihkan.');
@@ -1239,6 +1591,7 @@
         });
         if (!ok) return;
         await DompetkuDB.resetAll();
+        await markDirty();
         await refreshData();
         render();
         toast('Semua data direset.');
@@ -1256,12 +1609,92 @@
         else if (state.view === 'profile') renderProfile();
     }
 
+    function showLinkAccountReminder() {
+        return new Promise(resolve => {
+            const old = document.getElementById('linkReminderModal');
+            if (old) old.remove();
+
+            const backdrop = document.createElement('div');
+            backdrop.id = 'linkReminderModal';
+            backdrop.className = 'confirm-backdrop';
+            backdrop.setAttribute('role', 'dialog');
+            backdrop.setAttribute('aria-modal', 'true');
+            backdrop.innerHTML = `
+                <div class="confirm-sheet">
+                    <div class="confirm-handle"></div>
+                    <div class="confirm-icon neutral">
+                        <svg viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+                    </div>
+                    <div class="confirm-title">Belum Terkait ke Akun Google</div>
+                    <div class="confirm-msg">Kamu sudah punya data lokal di perangkat ini (${state.transactions.length} transaksi). Login dengan Google agar data aman dan tidak hilang saat ganti HP.</div>
+                    <label class="confirm-check">
+                        <input type="checkbox" id="linkDontRemind">
+                        <span>Jangan ingatkan lagi</span>
+                    </label>
+                    <div class="confirm-actions">
+                        <button type="button" class="confirm-btn cancel" data-act="guest">Tanpa Akun</button>
+                        <button type="button" class="confirm-btn ok" data-act="login">Login Google</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(backdrop);
+
+            let settled = false;
+            const close = async action => {
+                if (settled) return;
+                settled = true;
+                const dontRemind = Boolean(backdrop.querySelector('#linkDontRemind')?.checked);
+                sessionStorage.setItem('dompetku_link_prompt_shown', '1');
+                if (dontRemind) {
+                    await DompetkuDB.setSetting('dismiss_link_reminder', true);
+                }
+                backdrop.classList.remove('open');
+                setTimeout(() => backdrop.remove(), 220);
+                resolve(action);
+            };
+
+            backdrop.querySelector('[data-act="guest"]').addEventListener('click', () => close('guest'));
+            backdrop.querySelector('[data-act="login"]').addEventListener('click', () => close('login'));
+            backdrop.addEventListener('click', e => { if (e.target === backdrop) close('guest'); });
+            requestAnimationFrame(() => backdrop.classList.add('open'));
+        });
+    }
+
+    async function maybePromptLinkAccount() {
+        if (state.googleProfile) return;
+        if (sessionStorage.getItem('dompetku_link_prompt_shown') === '1') return;
+
+        const [dismissed, hasLocal] = await Promise.all([
+            DompetkuDB.getSetting('dismiss_link_reminder', false),
+            DompetkuDB.hasUserData()
+        ]);
+        if (dismissed || !hasLocal) return;
+
+        const action = await showLinkAccountReminder();
+        if (action === 'login') {
+            if (window.DompetkuDrive && DompetkuDrive.isConfigured()) {
+                await window.googleSignIn();
+            } else {
+                await navigate('profile');
+            }
+        }
+    }
+
     async function boot() {
         applyTheme(localStorage.getItem('theme') || 'light');
         await DompetkuDB.init();
+        // Bersihkan sisa token lama jika sebelumnya pernah tersimpan di IndexedDB
+        await Promise.all([
+            DompetkuDB.deleteSetting('google_access_token'),
+            DompetkuDB.deleteSetting('google_token_expires')
+        ]);
         await refreshData();
+        if (window.DompetkuPin && state.pinEnabled) {
+            await DompetkuPin.promptUnlock();
+        }
         if (!window.history.state?.dompetkuView) window.history.replaceState({ dompetkuView: state.view, trxDetailId: state.trxDetailId, trxType: state.trxType }, '');
         render();
+        setTimeout(() => { maybePromptLinkAccount(); }, 350);
     }
     boot();
 })();

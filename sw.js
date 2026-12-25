@@ -1,4 +1,4 @@
-const CACHE = 'dompetku-local-v11';
+const CACHE = 'dompetku-local-v15';
 const ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,8 @@ const ASSETS = [
   './details.js',
   './app.js',
   './db.js',
+  './drive-sync.js',
+  './pin-lock.js',
   './numpad.css',
   './numpad.js',
   './manifest.json',
@@ -34,7 +36,9 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin) {
-    // External fonts: network with cache fallback
+    // Hanya cache Google Fonts; JANGAN cache API Google Drive / OAuth
+    const isFont = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
+    if (!isFont) return;
     e.respondWith(
       fetch(e.request).then(res => {
         if (res && res.ok) {
