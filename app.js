@@ -323,7 +323,9 @@
             return;
         }
 
-        if (state.localDirty) {
+        if (!DompetkuDrive.hasActiveToken()) {
+            await window.googleSignIn();
+        } else if (state.localDirty) {
             await window.googlePush(false, false);
         } else {
             toast('Semua data sudah tersimpan di Google Drive.');
@@ -352,7 +354,9 @@
         }, 1000);
     }
 
+    let changeSeq = 0;
     async function markDirty() {
+        changeSeq++;
         state.localDirty = true;
         await DompetkuDB.setSetting('local_dirty', true);
         updateSyncPill();
@@ -1403,11 +1407,17 @@
 
     window.googleSignIn = async function () {
         try {
+            await DompetkuDrive.signIn();
+        } catch (err) {
+            toast(err.message || 'Gagal login Google.', true);
+        }
+    };
+    async function finishGoogleSignIn(profile) {
+        try {
             const wasGuest = DompetkuDB.isGuestDb();
             const guestHasData = wasGuest ? await DompetkuDB.hasUserData(DompetkuDB.GUEST_DB_NAME) : false;
             const guestPayload = (wasGuest && guestHasData) ? await DompetkuDB.exportAll() : null;
 
-            const profile = await DompetkuDrive.signIn();
             const targetDb = DompetkuDB.getUserDbName(profile.sub);
             const targetHasData = await DompetkuDB.hasUserData(targetDb);
 
@@ -1415,59 +1425,47 @@
             await DompetkuDB.switchToUser(profile.sub);
             await DompetkuDB.setSetting('google_profile', profile);
 
-            let linkedFromGuest = false;
-            if (guestPayload && !targetHasData) {
-                const linkNow = await showConfirm({
+            // Perangkat baru / DB akun kosong: cek backup Drive DULU, supaya tidak tertimpa
+            if (!targetHasData) {
+                try {
+                    const { payload, modifiedTime } = await DompetkuDrive.pullBackup();
+                    await DompetkuDB.importAll(payload);
+                    await DompetkuDB.setSetting('google_profile', profile);
+                    await DompetkuDB.setSetting('drive_last_remote_modified', modifiedTime);
+                    await DompetkuDB.setSetting('google_last_sync', modifiedTime);
+                    await DompetkuDB.setSetting('local_dirty', false);
+                    await refreshData();
+                    render();
+                    toast('Data dipulihkan dari Google Drive ✓');
+                    return;
+                } catch (err) {
+                    if (err.code !== 'NO_BACKUP') throw err;
+                }
+                if (guestPayload && await showConfirm({
                     title: 'Kaitkan Data Lokal ke Akun?',
-                    message: `Ditemukan data lokal yang belum terhubung ke akun. Salin & kaitkan ke ${profile.email} supaya aman? (Jika pilih Nanti, database akun ini tetap terpisah.)`,
+                    message: `Salin data lokal ke ${profile.email}?`,
                     confirmText: 'Kaitkan & Simpan',
                     cancelText: 'Mulai Terpisah',
                     danger: false
-                });
-                if (linkNow) {
+                })) {
                     await DompetkuDB.importAll(guestPayload);
                     await DompetkuDB.setSetting('google_profile', profile);
-                    linkedFromGuest = true;
+                    await markDirty();
                 }
             }
 
             await refreshData();
             if ((!state.displayName || state.displayName === 'Kamu') && profile.name) {
-                state.displayName = profile.name;
                 await DompetkuDB.setSetting('display_name', profile.name);
+                await refreshData();
             }
-            renderProfile();
-
-            if (linkedFromGuest) {
-                await window.googlePush(false, false);
-                return;
-            }
-            // Jika perangkat baru / DB akun kosong, otomatis tarik backup dari Google Drive
-            if (!targetHasData) {
-                try {
-                    const { payload, modifiedTime } = await DompetkuDrive.pullBackup();
-                    await DompetkuDB.importAll(payload);
-                    await Promise.all([
-                        DompetkuDB.setSetting('drive_last_remote_modified', modifiedTime),
-                        DompetkuDB.setSetting('google_last_sync', modifiedTime),
-                        DompetkuDB.setSetting('local_dirty', false)
-                    ]);
-                    await refreshData();
-                    updateSyncPill();
-                    renderProfile();
-                    toast('Data dipulihkan otomatis dari Google Drive ✓');
-                    return;
-                } catch (_) {
-                    // Belum ada backup di Drive, tidak apa-apa
-                }
-            } else if (state.localDirty) {
-                scheduleAutoSave();
-            }
+            render();
+            scheduleAutoSave();
             toast(`Masuk sebagai ${profile.email}`);
         } catch (err) {
             toast(err.message || 'Gagal login Google.', true);
         }
-    };
+    }
     window.googleSignOut = async function () {
         const ok = await showConfirm({
             title: 'Keluar dari Google?',
@@ -1476,6 +1474,14 @@
             danger: false
         });
         if (!ok) return;
+        if (state.localDirty) await window.googlePush(false, false);
+        if (state.localDirty && !await showConfirm({
+            title: 'Belum Tersimpan ke Drive',
+            message: 'Ada perubahan yang hanya ada di perangkat ini. Tetap keluar?',
+            confirmText: 'Tetap Keluar',
+            danger: true
+        })) return;
+        clearTimeout(autoSaveTimer);
         await DompetkuDrive.signOut();
         await DompetkuDB.switchToGuest();
         await refreshData();
@@ -1500,12 +1506,14 @@
         updateSyncPill();
         try {
             if (!silent) toast('Menyimpan ke Google Drive...');
+            const seq = changeSeq;
             const payload = await DompetkuDB.exportAll();
             const syncedAt = await DompetkuDrive.pushBackup(payload, { force });
             state.googleLastSync = syncedAt;
-            state.localDirty = false;
-            await DompetkuDB.setSetting('local_dirty', false);
+            state.localDirty = seq !== changeSeq;
+            await DompetkuDB.setSetting('local_dirty', state.localDirty);
             state.isSyncing = false;
+            if (state.localDirty) scheduleAutoSave();
             updateSyncPill();
             if (state.view === 'profile') renderProfile();
             toast(silent ? 'Otomatis tersimpan ke Drive ✓' : 'Backup tersimpan di Google Drive.');
@@ -1746,6 +1754,13 @@
         }
         if (!window.history.state?.dompetkuView) window.history.replaceState({ dompetkuView: state.view, trxDetailId: state.trxDetailId, trxType: state.trxType }, '');
         render();
+        try {
+            const profile = await DompetkuDrive.completeSignIn();
+            if (profile) await finishGoogleSignIn(profile);
+            else scheduleAutoSave();
+        } catch (err) {
+            toast(err.message, true);
+        }
         setTimeout(() => { maybePromptLinkAccount(); }, 350);
     }
     boot();

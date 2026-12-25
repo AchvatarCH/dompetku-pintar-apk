@@ -1,99 +1,47 @@
 // Google Drive Sync (appDataFolder) — 100% client-side, tanpa backend / database sendiri.
 // Keamanan & Integritas:
-// - Access token hanya disimpan di MEMORI (tidak pernah disimpan di IndexedDB/localStorage)
+// - Refresh token disimpan di Cloudflare Worker; access token hanya di memori
 // - Database lokal diisolasi per akun Google menggunakan `sub`
 // - Upload memakai `multipart/related` sesuai spesifikasi Google Drive API v3
 // - Cek konflik `modifiedTime` sebelum upload agar backup antar-perangkat tidak saling menimpa diam-diam
 //
-// CARA SETUP (sekali saja, gratis):
-// 1. Buka https://console.cloud.google.com/
-// 2. Buat Project baru & aktifkan "Google Drive API"
-// 3. OAuth consent screen: External + scope drive.appdata, userinfo.email, userinfo.profile
-// 4. Credentials > OAuth client ID > Web application
-//    Authorized JavaScript origins: https://USERNAME.github.io (dan http://localhost untuk tes)
-// 5. Paste Client ID ke GOOGLE_CLIENT_ID di bawah ini:
 (function () {
     const GOOGLE_CLIENT_ID = '102669712645-832u5gcjk1hpnb787f1fbfopig7cboe8.apps.googleusercontent.com'; // <-- PASTE CLIENT ID DI SINI
 
-    const SCOPES = [
-        'https://www.googleapis.com/auth/drive.appdata',
-        'https://www.googleapis.com/auth/userinfo.email',
-        'https://www.googleapis.com/auth/userinfo.profile'
-    ].join(' ');
+    const WORKER_URL = 'https://dompetku-pintar.achvatarch.workers.dev'; // <-- alamat Worker, tanpa / di akhir
+    const SESSION_KEY = 'dompetku_session';
+    const VERIFIER_KEY = 'dompetku_verifier';
     const BACKUP_FILE_NAME = 'dompetku-backup.json';
 
-    // Access token HANYA di memori sesi ini (aman dari pembacaan DB lokal setelah reload)
     let memoryToken = null;
     let memoryTokenExpiresAt = 0;
-    let gisLoaded = false;
 
-    function isConfigured() {
-        return Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_ID.includes('.apps.googleusercontent.com'));
+    const isConfigured = () => !WORKER_URL.includes('GANTI-INI');
+    // "Aktif" = punya sesi; access token diambil otomatis saat dibutuhkan
+    const hasActiveToken = () => Boolean(localStorage.getItem(SESSION_KEY));
+    function clearMemoryToken() { memoryToken = null; memoryTokenExpiresAt = 0; }
+    const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+
+    function callWorker(path, { session, body } = {}) {
+        const headers = {};
+        if (session) headers.Authorization = 'Bearer ' + session;
+        if (body) headers['Content-Type'] = 'application/json';
+        return fetch(WORKER_URL + path, { method: 'POST', headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(20000) });
     }
 
-    function hasActiveToken() {
-        return Boolean(memoryToken && Date.now() < memoryTokenExpiresAt);
-    }
-
-    function clearMemoryToken() {
-        memoryToken = null;
-        memoryTokenExpiresAt = 0;
-    }
-
-    function loadGisScript() {
-        if (gisLoaded && window.google?.accounts?.oauth2) return Promise.resolve();
-        return new Promise((resolve, reject) => {
-            if (window.google?.accounts?.oauth2) {
-                gisLoaded = true;
-                return resolve();
-            }
-            const existing = document.getElementById('gisScript');
-            if (existing) {
-                existing.addEventListener('load', () => { gisLoaded = true; resolve(); }, { once: true });
-                existing.addEventListener('error', () => reject(new Error('Gagal memuat layanan Google.')), { once: true });
-                return;
-            }
-            const s = document.createElement('script');
-            s.id = 'gisScript';
-            s.src = 'https://accounts.google.com/gsi/client';
-            s.async = true;
-            s.defer = true;
-            s.onload = () => { gisLoaded = true; resolve(); };
-            s.onerror = () => reject(new Error('Tidak dapat memuat Google Login. Periksa koneksi internet.'));
-            document.head.appendChild(s);
-        });
-    }
-
-    async function requestAccessToken(promptMode = '', loginHint = '') {
-        if (!isConfigured()) {
-            throw new Error('GOOGLE_CLIENT_ID belum diisi di drive-sync.js');
-        }
-        await loadGisScript();
-        return new Promise((resolve, reject) => {
-            const client = google.accounts.oauth2.initTokenClient({
-                client_id: GOOGLE_CLIENT_ID,
-                scope: SCOPES,
-                callback: resp => {
-                    if (resp.error || !resp.access_token) {
-                        return reject(new Error('Login Google dibatalkan atau gagal.'));
-                    }
-                    memoryToken = resp.access_token;
-                    memoryTokenExpiresAt = Date.now() + (Number(resp.expires_in) || 3600) * 1000 - 60000;
-                    resolve(memoryToken);
-                }
-            });
-            const opts = {};
-            if (promptMode) opts.prompt = promptMode;
-            if (loginHint) opts.login_hint = loginHint;
-            client.requestAccessToken(opts);
-        });
-    }
-
-    async function ensureValidToken(interactive = true) {
+    async function ensureValidToken() {
         if (memoryToken && Date.now() < memoryTokenExpiresAt) return memoryToken;
-        if (!interactive) throw new Error('Sesi Google berakhir. Silakan login ulang.');
-        const profile = await DompetkuDB.getSetting('google_profile', null);
-        return requestAccessToken('', profile?.email || '');
+        const session = localStorage.getItem(SESSION_KEY);
+        const res = session ? await callWorker('/auth/token', { session }) : null;
+        if (!res || res.status === 401) {
+            localStorage.removeItem(SESSION_KEY);
+            throw new Error('Sesi Google berakhir. Silakan login ulang.');
+        }
+        if (!res.ok) throw new Error('Server login sedang bermasalah.');
+        const t = await res.json();
+        memoryToken = t.access_token;
+        memoryTokenExpiresAt = Date.now() + t.expires_in * 1000 - 60000;
+        return memoryToken;
     }
 
     async function fetchUserProfile(token) {
@@ -111,17 +59,35 @@
         };
     }
 
-    // Login: mengembalikan { sub, email, name, picture } tanpa menulis token ke DB lokal
     async function signIn() {
-        const token = await requestAccessToken('select_account');
-        return fetchUserProfile(token);
+        if (!isConfigured()) throw new Error('WORKER_URL belum diisi di drive-sync.js');
+        const verifier = hex(crypto.getRandomValues(new Uint8Array(32)));
+        localStorage.setItem(VERIFIER_KEY, verifier);
+        const challenge = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+        location.assign(WORKER_URL + '/auth/start?challenge=' + challenge);
+    }
+
+    // Dipanggil saat app dibuka: selesaikan login kalau baru balik dari Google
+    async function completeSignIn() {
+        const params = new URLSearchParams(location.hash.slice(1));
+        const handoff = params.get('handoff');
+        const error = params.get('login_error');
+        if (!handoff && !error) return null;
+        history.replaceState(history.state, '', location.pathname + location.search);
+        if (error) throw new Error(error === 'izin' ? 'Izin Google Drive belum dicentang. Login lagi dan centang.' : 'Login Google dibatalkan atau gagal.');
+        const res = await callWorker('/auth/claim', { body: { handoff, verifier: localStorage.getItem(VERIFIER_KEY) } });
+        if (!res.ok) throw new Error('Login gagal, coba lagi.');
+        localStorage.setItem(SESSION_KEY, (await res.json()).session);
+        localStorage.removeItem(VERIFIER_KEY);
+        clearMemoryToken();
+        return fetchUserProfile(await ensureValidToken());
     }
 
     async function signOut() {
-        if (memoryToken && window.google?.accounts?.oauth2) {
-            try { google.accounts.oauth2.revoke(memoryToken, () => {}); } catch (_) {}
-        }
+        const session = localStorage.getItem(SESSION_KEY);
+        localStorage.removeItem(SESSION_KEY);
         clearMemoryToken();
+        if (session) await callWorker('/auth/logout', { session }).catch(() => {});
     }
 
     async function getRemoteBackupMeta(token) {
@@ -148,7 +114,7 @@
     }
 
     async function pushBackup(payload, { force = false } = {}) {
-        const token = await ensureValidToken(true);
+        const token = await ensureValidToken();
         const remoteMeta = await getRemoteBackupMeta(token);
         const lastKnownRemoteMod = await DompetkuDB.getSetting('drive_last_remote_modified', null);
 
@@ -195,10 +161,10 @@
     }
 
     async function pullBackup() {
-        const token = await ensureValidToken(true);
+        const token = await ensureValidToken();
         const remoteMeta = await getRemoteBackupMeta(token);
         if (!remoteMeta) {
-            throw new Error('Belum ada file backup di Google Drive akun ini.');
+            throw Object.assign(new Error('Belum ada file backup di Google Drive akun ini.'), { code: 'NO_BACKUP' });
         }
         const res = await fetch(`https://www.googleapis.com/drive/v3/files/${remoteMeta.id}?alt=media`, {
             headers: { Authorization: 'Bearer ' + token }
@@ -213,6 +179,7 @@
         hasActiveToken,
         clearMemoryToken,
         signIn,
+        completeSignIn,
         signOut,
         pushBackup,
         pullBackup
