@@ -1308,6 +1308,7 @@
                         ${esc(syncStatusText)}
                     </button>
                     <div style="margin-top:12px;">
+                        <button type="button" class="btn-xs" style="padding:7px 18px;font-size:12px;" onclick="googlePull()">Pulihkan dari Drive</button>
                         <button type="button" class="btn-xs del" style="padding:7px 18px;font-size:12px;" onclick="googleSignOut()">Keluar dari Akun Google</button>
                     </div>
                 ` : `
