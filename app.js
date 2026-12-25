@@ -330,17 +330,26 @@
         }
     };
 
+    let autoSaveTokenHintShown = false;
+
     function scheduleAutoSave() {
         clearTimeout(autoSaveTimer);
         if (!state.googleProfile || !state.localDirty) return;
         if (!navigator.onLine) return;
-        if (!window.DompetkuDrive || !DompetkuDrive.hasActiveToken()) return;
+        if (!window.DompetkuDrive || !DompetkuDrive.hasActiveToken()) {
+            if (!autoSaveTokenHintShown) {
+                autoSaveTokenHintShown = true;
+                toast('Ketuk "Belum tersimpan" untuk aktifkan auto-save sesi ini.');
+            }
+            return;
+        }
+        autoSaveTokenHintShown = false;
 
         autoSaveTimer = setTimeout(() => {
             if (state.localDirty && state.googleProfile && navigator.onLine && DompetkuDrive.hasActiveToken()) {
                 window.googlePush(false, true);
             }
-        }, 1800);
+        }, 1000);
     }
 
     async function markDirty() {
@@ -444,6 +453,13 @@
         render();
     };
 
+    function fmtTime(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return '';
+        return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+
     function renderTrxItem(t, wMap, cMap) {
         const isTransfer = t.type === 'transfer';
         const wFrom = wMap[t.wallet_id];
@@ -452,9 +468,11 @@
         const label = isTransfer
             ? `${wFrom ? wFrom.name : '?'} → ${wTo ? wTo.name : '?'}`
             : (t.note || (cat ? cat.name : t.type));
+        const timeStr = fmtTime(t.created_at);
+        const dateTime = timeStr ? `${fmtDateShort(t.transaction_date)}, ${timeStr}` : fmtDateShort(t.transaction_date);
         const meta = isTransfer
-            ? fmtDateShort(t.transaction_date)
-            : `${wFrom ? wFrom.name : ''}${cat ? ' · ' + cat.name : ''} · ${fmtDateShort(t.transaction_date)}`;
+            ? dateTime
+            : `${wFrom ? wFrom.name : ''}${cat ? ' · ' + cat.name : ''} · ${dateTime}`;
         const prefix = t.type === 'income' ? '+' : (isTransfer ? '' : '-');
         const icon = t.type === 'income' ? ICONS.up : (t.type === 'expense' ? ICONS.down : ICONS.transfer);
         return `
@@ -824,7 +842,7 @@
                 <div style="font-size:30px;font-weight:700;letter-spacing:-1px;" class="trx-amount ${esc(t.type)}">
                     ${t.type === 'income' ? '+' : (isTransfer ? '' : '-')}${fmtRp(t.amount)}
                 </div>
-                <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">${fmtDate(t.transaction_date)}</div>
+                <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">${fmtDate(t.transaction_date)}${fmtTime(t.created_at) ? ` · ${fmtTime(t.created_at)}` : ''}</div>
 
                 <div style="margin-top:16px;text-align:left;">
                     <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border);font-size:13.5px;">
@@ -1247,45 +1265,55 @@
         setTopbar('Profil');
         const g = state.googleProfile;
         const driveReady = window.DompetkuDrive && DompetkuDrive.isConfigured();
+        const tokenActive = Boolean(g && window.DompetkuDrive && DompetkuDrive.hasActiveToken());
         const lockIcon = `<svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
         const gLogo = `<svg width="18" height="18" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.3 0-9.7-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>`;
 
+        let syncStatusText = '';
+        let syncStatusColor = 'var(--text-muted)';
+        if (g) {
+            if (state.isSyncing) {
+                syncStatusText = 'Menyimpan otomatis ke Google Drive...';
+                syncStatusColor = 'var(--blue)';
+            } else if (!navigator.onLine && state.localDirty) {
+                syncStatusText = 'Offline · Perubahan akan otomatis tersimpan saat online';
+                syncStatusColor = '#b45309';
+            } else if (state.localDirty && !tokenActive) {
+                syncStatusText = 'Ada perubahan belum tersimpan · Ketuk untuk sync';
+                syncStatusColor = '#b45309';
+            } else if (state.localDirty) {
+                syncStatusText = 'Menunggu penyimpanan otomatis...';
+                syncStatusColor = 'var(--blue)';
+            } else {
+                syncStatusText = `Auto-save aktif · ${fmtSyncTime(state.googleLastSync)}`;
+                syncStatusColor = 'var(--green)';
+            }
+        }
+
         document.getElementById('app').innerHTML = `
-            <div class="card" style="text-align:center;padding:24px 18px;">
+            <div class="card" style="text-align:center;padding:22px 18px;">
                 <div style="width:68px;height:68px;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700;margin:0 auto 12px;overflow:hidden;">
                     ${g?.picture ? `<img src="${esc(g.picture)}" alt="Avatar" style="width:100%;height:100%;object-fit:cover;">` : esc((g?.name || state.displayName || 'K')[0].toUpperCase())}
                 </div>
                 <div style="font-size:18px;font-weight:700;">${esc(state.displayName)}</div>
-                ${g?.email ? `<div style="font-size:13px;color:var(--text-secondary);margin-top:3px;">${esc(g.email)}</div>` : ''}
+                ${g?.email ? `<div style="font-size:13px;color:var(--text-secondary);margin-top:2px;">${esc(g.email)}</div>` : ''}
                 <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">${state.transactions.length} transaksi tersimpan di perangkat ini</div>
-            </div>
 
-            <div class="sec-title">Sinkronisasi Google Drive</div>
-            <div class="card google-card">
                 ${g ? `
-                    <div class="google-row">
-                        <div class="google-avatar">
-                            ${g.picture ? `<img src="${esc(g.picture)}" alt="Google">` : esc((g.name || 'G')[0].toUpperCase())}
-                        </div>
-                        <div style="flex:1;min-width:0;">
-                            <div style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(g.name)}</div>
-                            <div style="font-size:12.5px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(g.email)}</div>
-                            <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${esc(fmtSyncTime(state.googleLastSync))}</div>
-                        </div>
-                    </div>
-                    <div class="form-row" style="margin-bottom:8px;">
-                        <button type="button" class="btn-primary" style="padding:11px;font-size:13px;" onclick="googlePush()">Simpan ke Drive</button>
-                        <button type="button" class="btn-outline" style="padding:11px;font-size:13px;" onclick="googlePull()">Pulihkan</button>
-                    </div>
-                    <button type="button" class="btn-xs del" style="width:100%;padding:9px;font-size:12px;" onclick="googleSignOut()">Keluar dari Akun Google</button>
-                ` : `
-                    <p style="font-size:13px;color:var(--text-secondary);line-height:1.5;margin-bottom:12px;">
-                        Simpan backup otomatis ke folder privat Google Drive milikmu sendiri — tanpa database server.
-                    </p>
-                    <button type="button" class="google-btn" onclick="googleSignIn()">
-                        ${gLogo}<span>Login dengan Google</span>
+                    <button type="button" onclick="onSyncPillClick()" style="margin:12px auto 0;display:inline-block;background:var(--surface-2);border:1px solid var(--border);border-radius:20px;padding:6px 12px;font-size:11.5px;font-weight:600;color:${syncStatusColor};font-family:inherit;cursor:pointer;">
+                        ${esc(syncStatusText)}
                     </button>
-                    ${!driveReady ? `<div class="sync-note">Client ID Google belum diisi. Isi <strong>GOOGLE_CLIENT_ID</strong> di file <strong>drive-sync.js</strong> agar tombol login aktif.</div>` : ''}
+                    <div style="margin-top:12px;">
+                        <button type="button" class="btn-xs del" style="padding:7px 18px;font-size:12px;" onclick="googleSignOut()">Keluar dari Akun Google</button>
+                    </div>
+                ` : `
+                    <div style="margin-top:14px;">
+                        <button type="button" class="google-btn" onclick="googleSignIn()">
+                            ${gLogo}<span>Login dengan Google</span>
+                        </button>
+                        <div style="font-size:11.5px;color:var(--text-muted);margin-top:8px;">Otomatis backup ke Google Drive pribadi saat online.</div>
+                        ${!driveReady ? `<div class="sync-note" style="text-align:left;">Client ID Google belum diisi. Isi <strong>GOOGLE_CLIENT_ID</strong> di file <strong>drive-sync.js</strong> agar tombol login aktif.</div>` : ''}
+                    </div>
                 `}
             </div>
 
@@ -1411,8 +1439,29 @@
             renderProfile();
 
             if (linkedFromGuest) {
-                await window.googlePush();
+                await window.googlePush(false, false);
                 return;
+            }
+            // Jika perangkat baru / DB akun kosong, otomatis tarik backup dari Google Drive
+            if (!targetHasData) {
+                try {
+                    const { payload, modifiedTime } = await DompetkuDrive.pullBackup();
+                    await DompetkuDB.importAll(payload);
+                    await Promise.all([
+                        DompetkuDB.setSetting('drive_last_remote_modified', modifiedTime),
+                        DompetkuDB.setSetting('google_last_sync', modifiedTime),
+                        DompetkuDB.setSetting('local_dirty', false)
+                    ]);
+                    await refreshData();
+                    updateSyncPill();
+                    renderProfile();
+                    toast('Data dipulihkan otomatis dari Google Drive ✓');
+                    return;
+                } catch (_) {
+                    // Belum ada backup di Drive, tidak apa-apa
+                }
+            } else if (state.localDirty) {
+                scheduleAutoSave();
             }
             toast(`Masuk sebagai ${profile.email}`);
         } catch (err) {
