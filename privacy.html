@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kebijakan Privasi — Dompetku Pintar</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="app.css">
+    <style>
+        body { padding-bottom: 40px; }
+        .doc-wrap { max-width: 680px; margin: 0 auto; padding: 28px 18px; }
+        .doc-card { background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--radius); padding: 26px 22px; }
+        .doc-title { font-size: 24px; font-weight: 700; letter-spacing: -0.4px; margin-bottom: 6px; }
+        .doc-meta { font-size: 13px; color: var(--text-muted); margin-bottom: 22px; }
+        .doc-card h2 { font-size: 16px; font-weight: 700; margin: 22px 0 8px; }
+        .doc-card p, .doc-card li { font-size: 14px; line-height: 1.7; color: var(--text-secondary); }
+        .doc-card ul { padding-left: 20px; margin-top: 6px; }
+        .doc-card li { margin-bottom: 6px; }
+        .doc-card a { color: var(--text-primary); text-decoration: underline; }
+        .back-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--text-secondary); margin-bottom: 16px; }
+    </style>
+</head>
+<body>
+    <div class="doc-wrap">
+        <a href="./index.html" class="back-btn">← Kembali ke Dompetku Pintar</a>
+        <div class="doc-card">
+            <h1 class="doc-title">Kebijakan Privasi</h1>
+            <p class="doc-meta">Dompetku Pintar · Terakhir diperbarui: 25 Desember 2026</p>
+
+            <p>Dompetku Pintar menghormati privasi Anda. Kebijakan privasi ini menjelaskan bagaimana aplikasi mengelola data lokal maupun data yang diakses melalui layanan Google.</p>
+
+            <h2>1. Penyimpanan Data Lokal</h2>
+            <p>Secara default, seluruh data keuangan Anda (dompet, e-wallet, kategori, catatan transaksi, foto struk, dan pengaturan aplikasi) disimpan secara lokal di perangkat Anda menggunakan <strong>IndexedDB</strong> pada browser. Pengembang <strong>tidak</strong> memiliki server atau database pusat untuk mengumpulkan data transaksi Anda.</p>
+
+            <h2>2. Penggunaan Akun Google & Google Drive</h2>
+            <p>Fitur Login Google bersifat <strong>opsional</strong> dan hanya digunakan untuk mencadangkan serta menyinkronkan data antar-perangkat milik Anda sendiri. Saat Anda login, aplikasi meminta izin:</p>
+            <ul>
+                <li><strong>Email &amp; Profil Dasar (<code>userinfo.email</code>, <code>userinfo.profile</code>):</strong> digunakan untuk menampilkan nama, email, dan foto profil Anda di halaman Profil serta memisahkan penyimpanan lokal per akun berdasarkan ID akun Google (<code>sub</code>).</li>
+                <li><strong>Google Drive App Data (<code>drive.appdata</code>):</strong> digunakan <strong>hanya</strong> untuk membaca dan menulis file backup <code>dompetku-backup.json</code> di folder privat tersembunyi milik aplikasi pada Google Drive Anda sendiri. Aplikasi tidak dapat melihat, membaca, atau mengubah file lain di Google Drive Anda.</li>
+            </ul>
+
+            <h2>3. Keamanan &amp; Token Akses</h2>
+            <ul>
+                <li>Access token Google hanya disimpan sementara di <strong>memori sesi browser</strong> dan tidak pernah disimpan permanen di IndexedDB atau <code>localStorage</code>.</li>
+                <li>PIN keamanan aplikasi (jika diaktifkan) disimpan dalam bentuk hash <strong>SHA-256 dengan random salt</strong> di perangkat Anda, bukan teks polos.</li>
+            </ul>
+
+            <h2>4. Berbagi Data ke Pihak Ketiga</h2>
+            <p>Kami <strong>tidak</strong> menjual, menyewakan, mengirimkan, atau membagikan data keuangan maupun data pengguna Google Anda kepada pihak ketiga mana pun. Penggunaan dan transfer informasi yang diterima dari API Google mematuhi <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a>, termasuk persyaratan <em>Limited Use</em>.</p>
+
+            <h2>5. Menghapus Data &amp; Mencabut Akses</h2>
+            <ul>
+                <li>Anda dapat menghapus seluruh data lokal kapan saja melalui menu <strong>Profil → Reset Semua Data</strong> atau dengan menghapus data situs di browser.</li>
+                <li>Anda dapat keluar dari akun Google kapan saja melalui tombol <strong>Keluar dari Akun Google</strong> di halaman Profil.</li>
+                <li>Anda dapat mencabut izin aplikasi secara permanen melalui <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Pengaturan Keamanan Akun Google</a>.</li>
+            </ul>
+
+            <h2>6. Perubahan Kebijakan</h2>
+            <p>Kebijakan ini dapat diperbarui sewaktu-waktu seiring pengembangan fitur aplikasi. Perubahan akan ditampilkan pada halaman ini dengan tanggal pembaruan terbaru.</p>
+        </div>
+    </div>
+    <script>
+        const t = localStorage.getItem('theme') || 'light';
+        document.documentElement.setAttribute('data-theme', t);
+    </script>
+</body>
+</html>

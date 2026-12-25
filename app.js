@@ -1367,6 +1367,9 @@
                     </div>
                 </button>
             </div>
+            <p style="text-align:center;font-size:12px;color:var(--text-muted);margin:14px 0 6px;">
+                <a href="./privacy.html" style="text-decoration:underline;">Kebijakan Privasi</a>
+            </p>
         `;
     }
 
